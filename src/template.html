@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>1444：王冠與陰影 — 十字軍之王大戰略</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='12' fill='%23201913'/><text x='32' y='46' text-anchor='middle' font-size='40' fill='%23e0bd72'>♛</text></svg>" />
+  <meta name="description" content="以 1444 年歐洲政治版圖為舞台的十字軍之王風格即時大戰略遊戲，完整涵蓋 57 個歷史王國與城邦、無損向量縮放地圖、王朝繼承、封臣派系、宮廷陰謀與圍城會戰。" />
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+
+  <!-- ================= TITLE / 1444 SCENARIO PICKER ================= -->
+  <section id="title-screen" aria-label="開局勢力選擇">
+    <div class="title-inner">
+      <header class="title-header">
+        <div class="title-brand">
+          <h1>1444：王冠與陰影</h1>
+          <p>EUROPE 1444 — 十字軍之王大戰略 · 57 個歷史王國、騎士團與城邦 · 無損向量縮放地圖</p>
+        </div>
+        <div class="title-tabs">
+          <button id="tab-featured" class="btn-brass active">♛ 精選 1444 歷史劇本</button>
+          <button id="tab-freepick" class="btn-brass">🗺 地圖自由任選（全 57 國）</button>
+          <button id="btn-title-load" class="btn-brass" style="display:none">💾 讀取存檔</button>
+        </div>
+      </header>
+
+      <div id="title-body" class="scenario-grid"></div>
+
+      <footer class="title-footer">
+        <div id="title-picked-summary" style="display:flex;align-items:center;gap:8px;font-size:13px"></div>
+        <button id="btn-start-game" class="btn-primary">⚔ 登基即位，開啟 1444 年戰役</button>
+      </footer>
+    </div>
+  </section>
+
+  <!-- ================= MAIN GAME ROOT ================= -->
+  <main id="game-root" aria-label="1444 大戰略主畫面">
+    <!-- Top HUD -->
+    <header id="top-bar">
+      <div class="top-left">
+        <button id="hud-portrait-btn" class="hud-portrait-btn" title="檢視君主與家族">
+          <img id="hud-portrait-img" alt="君主肖像" />
+        </button>
+        <div class="hud-realm-title">
+          <div id="hud-realm-name" class="hud-realm-name"></div>
+          <div id="hud-ruler-sub" class="hud-ruler-sub"></div>
+        </div>
+      </div>
+
+      <div id="top-resources" class="top-resources"></div>
+
+      <div class="top-right">
+        <div id="hud-date" class="date-box tabular">1444年11月11日 ⏸</div>
+        <div class="speed-group" role="group" aria-label="遊戲時間速度">
+          <button id="btn-pause" class="speed-btn active" title="暫停／繼續 (Space)">▶</button>
+          <button class="speed-btn speed-num" data-spd="1" title="1倍速">1</button>
+          <button class="speed-btn speed-num" data-spd="2" title="2倍速">2</button>
+          <button class="speed-btn speed-num" data-spd="3" title="3倍速">3</button>
+          <button class="speed-btn speed-num" data-spd="4" title="4倍速">4</button>
+          <button class="speed-btn speed-num" data-spd="5" title="5倍速">5</button>
+        </div>
+        <button id="btn-sfx" class="speed-btn" title="切換介面音效（已擱置背景音樂）">🔊</button>
+        <button id="btn-save-open" class="btn-brass btn-sm" title="存檔／讀檔與主選單">💾 選單</button>
+      </div>
+    </header>
+
+    <!-- Main Play Stage -->
+    <div id="main-stage">
+      <!-- Left Management Dock -->
+      <aside id="left-dock" aria-label="王國政務面板">
+        <nav class="dock-tabs">
+          <button class="dock-tab active" data-tab="ruler"><span class="t-ic">👑</span><span>君主</span></button>
+          <button class="dock-tab" data-tab="military"><span class="t-ic">⚔</span><span>軍事</span></button>
+          <button class="dock-tab" data-tab="vassals"><span class="t-ic">🏰</span><span>封臣</span></button>
+          <button class="dock-tab" data-tab="intrigue"><span class="t-ic">🗡</span><span>陰謀</span></button>
+          <button class="dock-tab" data-tab="wars"><span class="t-ic">🕊</span><span>戰外</span></button>
+          <button class="dock-tab" data-tab="chronicle"><span class="t-ic">📜</span><span>史冊</span></button>
+        </nav>
+        <div id="dock-body" class="dock-body"></div>
+      </aside>
+
+      <!-- Interactive Zoomable Map Viewport -->
+      <section id="map-viewport" aria-label="1444 歐洲互動縮放地圖">
+        <button id="dock-toggle-btn">◀ 收合</button>
+
+        <div id="army-banner">
+          <span id="army-banner-text"></span>
+          <button id="btn-cancel-army" class="btn-brass btn-sm">取消選取</button>
+        </div>
+
+        <svg id="world-svg" viewBox="0 0 1044 808" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <pattern id="hatch-occupied" width="7" height="7" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+              <line x1="0" y1="0" x2="0" y2="7" stroke="rgba(22,12,8,0.62)" stroke-width="2.6" />
+            </pattern>
+            <filter id="land-shadow" x="-5%" y="-5%" width="110%" height="110%">
+              <feDropShadow dx="0" dy="0" stdDeviation="3.2" flood-color="#d6e5ee" flood-opacity="0.7" result="halo" />
+              <feDropShadow dx="0" dy="1.4" stdDeviation="1.8" flood-color="#223644" flood-opacity="0.38" />
+            </filter>
+            <filter id="parchment-grain" x="0%" y="0%" width="100%" height="100%">
+              <feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" seed="1444" result="noise" />
+              <feColorMatrix type="saturate" values="0" in="noise" result="gray" />
+              <feBlend mode="soft-light" in="SourceGraphic" in2="gray" />
+            </filter>
+          </defs>
+
+          <!-- Pan/Zoom Camera Group -->
+          <g id="map-camera" transform="translate(-140, -20) scale(1)">
+            <!-- Subtle Antique Atlas Graticule Lines -->
+            <g stroke="rgba(50,78,96,0.16)" stroke-width="0.7" fill="none" pointer-events="none">
+              <line x1="140" y1="180" x2="1184" y2="180" />
+              <line x1="140" y1="360" x2="1184" y2="360" />
+              <line x1="140" y1="540" x2="1184" y2="540" />
+              <line x1="140" y1="720" x2="1184" y2="720" />
+              <line x1="340" y1="20" x2="340" y2="828" />
+              <line x1="560" y1="20" x2="560" y2="828" />
+              <line x1="780" y1="20" x2="780" y2="828" />
+              <line x1="1000" y1="20" x2="1000" y2="828" />
+            </g>
+
+            <!-- Vintage Sea Titles -->
+            <g pointer-events="none">
+              <text x="200" y="455" class="sea-title" font-size="13">ATLANTIC OCEAN</text>
+              <text x="382" y="290" class="sea-title" font-size="10">NORTH SEA</text>
+              <text x="348" y="102" class="sea-title" font-size="10">NORWEGIAN SEA</text>
+              <text x="546" y="308" class="sea-title" font-size="9">BALTIC SEA</text>
+              <text x="645" y="726" class="sea-title" font-size="13">MEDITERRANEAN SEA</text>
+              <text x="795" y="520" class="sea-title" font-size="10">BLACK SEA</text>
+              <text x="1038" y="468" class="sea-title" font-size="9">CASPIAN</text>
+            </g>
+
+            <!-- Compass Rose Ornament in Atlantic -->
+            <g transform="translate(204, 505)" opacity="0.45" pointer-events="none">
+              <circle r="22" fill="none" stroke="#365468" stroke-width="0.9" />
+              <circle r="17" fill="none" stroke="#365468" stroke-width="0.5" stroke-dasharray="2 2" />
+              <polygon points="0,-24 4,-4 0,-8 -4,-4" fill="#365468" />
+              <polygon points="0,24 4,4 0,8 -4,4" fill="#5b7a8e" />
+              <polygon points="24,0 4,4 8,0 4,-4" fill="#5b7a8e" />
+              <polygon points="-24,0 -4,4 -8,0 -4,-4" fill="#5b7a8e" />
+              <text x="0" y="-28" text-anchor="middle" font-size="8" font-family="Georgia,serif" fill="#2c485a" font-weight="700">N</text>
+            </g>
+
+            <g id="layer-sealanes"></g>
+            <g id="layer-seatitles" class="sea-titles" pointer-events="none"><text x="70" y="470">大 西 洋</text><text x="470" y="215">北 海</text><text x="720" y="215">波羅的海</text><text x="640" y="545">亞得里亞海</text><text x="560" y="735">地 中 海</text><text x="900" y="545">黑 海</text></g>
+            <g id="layer-provinces"></g>
+            <g id="layer-occupations"></g>
+            <g id="layer-labels"></g>
+            <g id="layer-armies"></g>
+          </g>
+        </svg>
+
+        <!-- Zoom Controls -->
+        <div id="zoom-controls" aria-label="地圖縮放控制">
+          <button id="btn-zoom-in" title="放大地圖 (+)">＋</button>
+          <span id="zoom-pct" class="tabular">100%</span>
+          <button id="btn-zoom-out" title="縮小地圖 (-)">－</button>
+          <button id="btn-zoom-cap" title="聚焦回首都">🎯 首都</button>
+          <button id="btn-zoom-reset" title="重設全歐視野">⌂ 全圖</button>
+        </div>
+
+        <!-- Map Mode Selector -->
+        <div id="alerts-banner" class="alerts-banner"></div>
+        <div id="map-legend" class="map-legend"></div>
+        <div id="map-modes" aria-label="地圖模式切換">
+          <button class="mode-btn active" data-mode="political">政治</button>
+          <button class="mode-btn" data-mode="diplomacy">外交</button>
+          <button class="mode-btn" data-mode="religion">宗教</button>
+          <button class="mode-btn" data-mode="economy">經濟</button>
+          <button class="mode-btn" data-mode="terrain">地形</button>
+        </div>
+
+        <!-- Right Province / Realm Inspector -->
+        <aside id="right-inspector" aria-label="行省與外邦資訊">
+          <div class="insp-header">
+            <div id="insp-title" style="min-width:0;flex:1"></div>
+            <button id="btn-close-insp" class="close-x" title="關閉">✕</button>
+          </div>
+          <div id="insp-body" class="insp-body"></div>
+        </aside>
+      </section>
+    </div>
+  </main>
+
+  <!-- Hover Tooltip & Toast -->
+  <div id="map-tooltip"></div>
+  <div id="toast-box"></div>
+
+  <!-- Parchment Narrative Event Modal -->
+  <div id="event-modal-bd" class="modal-backdrop">
+    <div class="parchment-modal" role="dialog" aria-modal="true">
+      <div id="ev-cat" class="pm-cat">宮廷事件</div>
+      <h2 id="ev-title" class="pm-title"></h2>
+      <p id="ev-text" class="pm-text"></p>
+      <div id="ev-choices"></div>
+    </div>
+  </div>
+
+  <!-- Peace Negotiation Modal -->
+  <div id="peace-modal-bd" class="modal-backdrop">
+    <div id="peace-body" class="dark-modal" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- Save / Load Modal -->
+  <div id="save-modal-bd" class="modal-backdrop">
+    <div id="save-body" class="dark-modal" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <script>
+    window.__CK1444_MAP__ = /*__MAP_GEO_JSON__*/null;
+    window.__CK1444_PORTRAITS__ = /*__PORTRAITS_JSON__*/null;
+  </script>
+  <script>
+    /*__INLINE_JS__*/
+  </script>
+</body>
+</html>
