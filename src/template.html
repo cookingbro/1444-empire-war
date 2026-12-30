@@ -10,6 +10,21 @@
 </head>
 <body>
 
+  <!-- ================= INTRO VIDEO OVERLAY ================= -->
+  <div id="intro-overlay" role="dialog" aria-modal="true" aria-label="1444 開場動畫">
+    <video id="intro-video" src="assets/video/intro.mp4" playsinline preload="metadata"></video>
+    <div id="intro-gate" class="intro-gate">
+      <div class="intro-gate-card">
+        <div class="intro-gate-crown">♛</div>
+        <h2 class="intro-gate-title">1444：王冠與陰影</h2>
+        <p class="intro-gate-sub">中世紀歐洲大戰略 · 開場史詩序幕</p>
+        <button id="btn-enter-1444" class="btn-primary intro-enter-btn">⚔ 進入 1444</button>
+        <button id="btn-skip-gate" class="intro-skip-link" type="button">略過片頭，直接進入角色選單</button>
+      </div>
+    </div>
+    <button id="btn-skip-intro" class="intro-skip-corner" type="button" title="略過動畫 (Esc)">略過動畫 (Esc)</button>
+  </div>
+
   <!-- ================= TITLE / 1444 SCENARIO PICKER ================= -->
   <section id="title-screen" aria-label="開局勢力選擇">
     <div class="title-inner">
@@ -22,6 +37,7 @@
           <button id="tab-featured" class="btn-brass active">♛ 精選 1444 歷史劇本</button>
           <button id="tab-freepick" class="btn-brass">🗺 地圖自由任選（全 57 國）</button>
           <button id="btn-title-load" class="btn-brass" style="display:none">💾 讀取存檔</button>
+          <button id="btn-replay-intro" class="btn-brass btn-sm" title="重播 1444 開場動畫">🎬 重播片頭</button>
         </div>
       </header>
 
@@ -49,6 +65,7 @@
       </div>
 
       <div id="top-resources" class="top-resources"></div>
+      <div id="eco-popover" class="eco-popover" role="region" aria-label="國庫收支明細"></div>
 
       <div class="top-right">
         <div id="hud-date" class="date-box tabular">1444年11月11日 ⏸</div>
@@ -57,10 +74,13 @@
           <button class="speed-btn speed-num" data-spd="1" title="1倍速">1</button>
           <button class="speed-btn speed-num" data-spd="2" title="2倍速">2</button>
           <button class="speed-btn speed-num" data-spd="3" title="3倍速">3</button>
-          <button class="speed-btn speed-num" data-spd="4" title="4倍速">4</button>
-          <button class="speed-btn speed-num" data-spd="5" title="5倍速">5</button>
         </div>
-        <button id="btn-sfx" class="speed-btn" title="切換介面音效（已擱置背景音樂）">🔊</button>
+        <div class="bgm-group" role="group" aria-label="背景音樂控制">
+          <button id="btn-bgm" class="speed-btn" title="切換動態文化配樂">🎵</button>
+          <input id="bgm-volume" type="range" min="0" max="100" value="45" title="背景音樂音量" aria-label="背景音樂音量" />
+          <span id="bgm-status" class="bgm-status" title="目前配樂文化區與狀態"></span>
+        </div>
+        <button id="btn-sfx" class="speed-btn" title="切換介面音效">🔊</button>
         <button id="btn-save-open" class="btn-brass btn-sm" title="存檔／讀檔與主選單">💾 選單</button>
       </div>
     </header>
@@ -86,8 +106,20 @@
 
         <div id="army-banner">
           <span id="army-banner-text"></span>
-          <button id="btn-cancel-army" class="btn-brass btn-sm">取消選取</button>
+          <div id="army-banner-actions" style="display:flex;gap:5px;align-items:center">
+            <button id="btn-merge-army" class="btn-brass btn-sm" style="display:none">⚔ 合併軍隊</button>
+            <button id="btn-split-army" class="btn-brass btn-sm" style="display:none">✂ 一分為二</button>
+            <button id="btn-cancel-army" class="btn-brass btn-sm">取消選取</button>
+          </div>
         </div>
+
+        <aside id="battle-panel" class="battle-panel" aria-label="會戰詳情面板">
+          <div class="battle-panel-hdr">
+            <span id="battle-panel-title">⚔️ 會戰詳情</span>
+            <button id="btn-close-battle" class="close-x" title="關閉會戰詳情">✕</button>
+          </div>
+          <div id="battle-panel-body" class="battle-panel-body"></div>
+        </aside>
 
         <svg id="world-svg" viewBox="0 0 1044 808" preserveAspectRatio="xMidYMid slice">
           <defs>
@@ -142,10 +174,12 @@
             </g>
 
             <g id="layer-sealanes"></g>
-            <g id="layer-seatitles" class="sea-titles" pointer-events="none"><text x="70" y="470">大 西 洋</text><text x="470" y="215">北 海</text><text x="720" y="215">波羅的海</text><text x="640" y="545">亞得里亞海</text><text x="560" y="735">地 中 海</text><text x="900" y="545">黑 海</text></g>
+            <g id="layer-seatitles" class="sea-titles" pointer-events="none"><text x="195" y="425">大 西 洋</text><text x="415" y="255">北 海</text><text x="612" y="262">波羅的海</text><text x="618" y="555">亞得里亞海</text><text x="610" y="748">地 中 海</text><text x="845" y="532">黑 海</text></g>
             <g id="layer-provinces"></g>
             <g id="layer-occupations"></g>
             <g id="layer-labels"></g>
+            <g id="layer-march" pointer-events="none"></g>
+            <g id="layer-march-preview" pointer-events="none"></g>
             <g id="layer-armies"></g>
           </g>
         </svg>
@@ -201,6 +235,17 @@
     <div id="peace-body" class="dark-modal" role="dialog" aria-modal="true"></div>
   </div>
 
+  <!-- Data-Driven Chained Event Modal (Phase 3A) -->
+  <div id="event-modal" class="modal-backdrop chain-event-bd" role="dialog" aria-modal="true" aria-label="宮廷連鎖事件">
+    <div class="parchment-modal chain-event-card">
+      <div id="ce-theme-bar" class="ce-theme-bar"></div>
+      <h2 id="ce-title" class="pm-title"></h2>
+      <div id="ce-actors" class="ce-actors"></div>
+      <p id="ce-body" class="pm-text"></p>
+      <div id="ce-options" class="ce-options"></div>
+    </div>
+  </div>
+
   <!-- Save / Load Modal -->
   <div id="save-modal-bd" class="modal-backdrop">
     <div id="save-body" class="dark-modal" role="dialog" aria-modal="true"></div>
@@ -209,6 +254,10 @@
   <script>
     window.__CK1444_MAP__ = /*__MAP_GEO_JSON__*/null;
     window.__CK1444_PORTRAITS__ = /*__PORTRAITS_JSON__*/null;
+    window.__CK1444_SEA_ROUTES__ = /*__SEA_ROUTES_JSON__*/null;
+    window.__CK1444_SCENARIOS__ = /*__SCENARIOS_JSON__*/null;
+    window.__CK1444_CULTURE_AUDIO__ = /*__CULTURE_AUDIO_JSON__*/null;
+    window.__CK1444_EVENTS__ = /*__EVENTS_JSON__*/null;
   </script>
   <script>
     /*__INLINE_JS__*/

@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "pools": {
+    "western_europe": {
+      "label": "西歐",
+      "realms": ["FRA", "ENG", "SCO", "CAS", "ARA", "POR", "BUR", "HAB", "VEN", "FLO", "PAP", "NAP", "MIL", "GEN", "SAV", "SWI", "BRA", "BOH", "BAV", "SAX", "PAL", "TEU", "POL", "HUN", "IRE", "NAV", "BRI", "PRO", "LOR"],
+      "peace": [],
+      "war": []
+    },
+    "byzantine": {
+      "label": "拜占庭",
+      "realms": ["BYZ", "TRE", "EPI", "ATH", "SER", "BOS", "ALB", "WAL", "MOL", "GEO"],
+      "peace": [],
+      "war": []
+    },
+    "abbasid": {
+      "label": "阿拔斯",
+      "realms": ["MAM", "TUN", "TLE", "MOR", "FEZ"],
+      "peace": [],
+      "war": []
+    },
+    "persian": {
+      "label": "波斯",
+      "realms": ["QAR", "AQK", "TIM"],
+      "peace": [],
+      "war": []
+    },
+    "viking": {
+      "label": "維京",
+      "realms": ["DAN", "SWE", "NOR", "LIV"],
+      "peace": [],
+      "war": []
+    },
+    "kievan_rus": {
+      "label": "基輔羅斯",
+      "realms": ["MOS", "NOV", "LIT", "RYA", "TVE"],
+      "peace": [],
+      "war": []
+    },
+    "al_andalus": {
+      "label": "安達盧斯",
+      "realms": ["GRA"],
+      "peace": [],
+      "war": []
+    },
+    "turkic_steppe": {
+      "label": "突厥草原",
+      "realms": ["TUR", "CRI", "GLH", "KAZ", "NOG", "KAR", "CAN"],
+      "peace": [],
+      "war": []
+    },
+    "northern_song": {
+      "label": "北宋",
+      "realms": [],
+      "peace": [],
+      "war": []
+    },
+    "default": {
+      "label": "預設回退池",
+      "realms": [],
+      "peace": ["assets/audio/default/CK_Peace_OST_Master.mp3"],
+      "war": []
+    }
+  }
+}

@@ -1,0 +1,248 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "intrigue_double_ledger",
+  "events": [
+    {
+      "id": "evt_ledger_act1_whisper",
+      "chainId": "chain_double_ledger",
+      "act": 1,
+      "entryPoint": true,
+      "category": "intrigue",
+      "weight": 15,
+      "cooldownDays": 1095,
+      "oncePerRuler": true,
+      "actors": {
+        "steward": {
+          "source": "councilor_steward",
+          "onInvalid": "cancel_chain"
+        },
+        "spymaster": {
+          "source": "councilor_spymaster",
+          "excludeAliases": ["steward"],
+          "onInvalid": "fallback_anonymous"
+        }
+      },
+      "trigger": {
+        "councilTask": { "role": "steward", "taskId": "tax", "minDaysActive": 90 },
+        "notFlags": ["flag_ledger_active", "flag_ledger_resolved"]
+      },
+      "presentation": {
+        "title": "帳房裡的兩本花名冊",
+        "theme": "intrigue",
+        "portraitActor": "steward",
+        "secondaryActor": "spymaster",
+        "body": "深夜的燭火下，{{actor.spymaster.name}}將一疊沾著封蠟碎屑的羊皮紙推到你的案前：「陛下，財政總管{{actor.steward.name}}在各地徵稅時，竟私下備有兩本帳冊——一本上呈國庫，另一本卻流向了不明的銀箱。」"
+      },
+      "options": [
+        {
+          "id": "opt_investigate_quietly",
+          "label": "派密探暗中查帳（-25 金）",
+          "badge": "gold",
+          "flavorText": "「先別打草驚蛇，把每一枚失蹤的金幣都查清楚。」",
+          "tooltip": "花費 25 金幣展開秘密調查，20–35 天後進入御前對質。",
+          "requirement": { "minGold": 25 },
+          "showWhenLocked": true,
+          "lockedHint": "國庫需至少持有 25 金幣方可展開暗查",
+          "effects": [
+            { "type": "addGold", "amount": -25 },
+            { "type": "setFlag", "flag": "flag_ledger_active" },
+            { "type": "setFlag", "flag": "flag_ledger_investigating" },
+            { "type": "logChronicle", "category": "intrigue", "text": "🕯 針對{{actor.steward.name}}的雙重帳本疑雲，王室已秘密撥款展開暗查。" }
+          ],
+          "nextEventId": "evt_ledger_act2_confrontation",
+          "delayDays": [20, 35]
+        },
+        {
+          "id": "opt_leverage_existing_hook",
+          "label": "直接亮出把柄逼供",
+          "badge": "hook_weak",
+          "flavorText": "「你以為只有這本帳冊？你的舊帳我早握在手裡。」",
+          "tooltip": "消耗對財政大臣的可用把柄，立即取得鐵證，7–14 天後對質（封臣好感 -15）。",
+          "requirement": { "hasHookOn": { "actor": "steward", "minStrength": "weak", "readyOnly": true } },
+          "showWhenLocked": true,
+          "lockedHint": "需持有對財政大臣的可用把柄",
+          "effects": [
+            { "type": "consumeHook", "actor": "steward" },
+            { "type": "setFlag", "flag": "flag_ledger_active" },
+            { "type": "setFlag", "flag": "flag_ledger_hard_evidence" },
+            { "type": "addOpinion", "actor": "steward", "amount": -15 },
+            { "type": "logChronicle", "category": "intrigue", "text": "🗝 憑既有把柄施壓，{{actor.steward.name}}的帳房心腹迅速交出了雙重帳本鐵證！" }
+          ],
+          "nextEventId": "evt_ledger_act2_confrontation",
+          "delayDays": [7, 14]
+        },
+        {
+          "id": "opt_turn_blind_eye",
+          "label": "睜一隻眼閉一隻眼",
+          "badge": "risk",
+          "flavorText": "「水至清則無魚，只要稅款按時進帳便罷。」",
+          "tooltip": "財政大臣好感 +15，但「稅吏中飽私囊」將使稅收 -8%（持續 180 天），85–120 天後恐釀成風波。",
+          "effects": [
+            { "type": "addOpinion", "actor": "steward", "amount": 15 },
+            { "type": "setFlag", "flag": "flag_ledger_active" },
+            { "type": "setFlag", "flag": "flag_ledger_ignored" },
+            { "type": "addRealmModifier", "id": "mod_ledger_skimming", "label": "稅吏中飽私囊", "stat": "tax_mult", "amount": -0.08, "durationDays": 180 },
+            { "type": "logChronicle", "category": "intrigue", "text": "⚖ 你選擇對{{actor.steward.name}}的帳房傳聞不予追究，宮廷暗流漸起。" }
+          ],
+          "nextEventId": "evt_ledger_act3_reckoning",
+          "delayDays": [85, 120]
+        }
+      ]
+    },
+    {
+      "id": "evt_ledger_act2_confrontation",
+      "chainId": "chain_double_ledger",
+      "act": 2,
+      "entryPoint": false,
+      "category": "intrigue",
+      "actors": {
+        "steward": {
+          "source": "inherit_from_chain",
+          "onInvalid": "cancel_chain"
+        },
+        "spymaster": {
+          "source": "inherit_from_chain",
+          "onInvalid": "fallback_anonymous"
+        }
+      },
+      "trigger": {
+        "hasFlags": ["flag_ledger_active"]
+      },
+      "presentation": {
+        "title": "御前對質：墨跡未乾的供詞",
+        "theme": "court",
+        "portraitActor": "steward",
+        "body": "在封閉的御書房內，{{actor.steward.name}}面對攤開的兩本花名冊臉色慘白，額角冷汗直流。他顫聲乞求你的寬恕，而{{realm.name}}的朝臣們正等著看你如何處置這場貪腐案。"
+      },
+      "options": [
+        {
+          "id": "opt_seize_strong_hook",
+          "label": "收押供詞，握住致命強把柄",
+          "badge": "hook_strong",
+          "flavorText": "「罪狀我替你鎖進密櫃——從今以後，你是朕最聽話的刀。」",
+          "tooltip": "獲得對財政大臣的「強把柄」（雙重帳本貪腐案），好感 -25，60–95 天後迎來餘波。",
+          "effects": [
+            { "type": "grantHook", "actor": "steward", "strength": "strong", "reason": "雙重帳本貪腐案" },
+            { "type": "addOpinion", "actor": "steward", "amount": -25 },
+            { "type": "setFlag", "flag": "flag_ledger_blackmailed" },
+            { "type": "logChronicle", "category": "intrigue", "text": "🗝 你扣下了{{actor.steward.name}}的親筆供詞，將其牢牢掌控在強把柄之下。" }
+          ],
+          "nextEventId": "evt_ledger_act3_reckoning",
+          "delayDays": [60, 95]
+        },
+        {
+          "id": "opt_public_trial",
+          "label": "公開審判並抄沒贓款",
+          "badge": "default",
+          "flavorText": "「以儆效尤！讓全王國都知道欺君的下場。」",
+          "tooltip": "獲得 +110 金幣、+35 威望，財政大臣好感 -50，55–85 天後迎來餘波。",
+          "effects": [
+            { "type": "addGold", "amount": 110 },
+            { "type": "addPrestige", "amount": 35 },
+            { "type": "addOpinion", "actor": "steward", "amount": -50 },
+            { "type": "setFlag", "flag": "flag_ledger_punished" },
+            { "type": "logChronicle", "category": "realm", "text": "⚖ 王室公開審判了{{actor.steward.name}}的雙重帳本案，追繳贓款 110 金並震懾朝野。" }
+          ],
+          "nextEventId": "evt_ledger_act3_reckoning",
+          "delayDays": [55, 85]
+        },
+        {
+          "id": "opt_double_reparation",
+          "label": "憑鐵證勒令雙倍賠償",
+          "badge": "flag_special",
+          "flavorText": "「鐵證如山！吐出雙倍金幣，再留一份賣身契。」",
+          "tooltip": "獲得 +175 金幣與對財政大臣的「弱把柄」，好感 -35，45–75 天後迎來餘波。",
+          "requirement": { "hasFlags": ["flag_ledger_hard_evidence"] },
+          "showWhenLocked": true,
+          "lockedHint": "需於第一幕以把柄取得鐵證（flag_ledger_hard_evidence）方可啟用",
+          "effects": [
+            { "type": "addGold", "amount": 175 },
+            { "type": "grantHook", "actor": "steward", "strength": "weak", "reason": "雙重帳本賠償協議" },
+            { "type": "addOpinion", "actor": "steward", "amount": -35 },
+            { "type": "setFlag", "flag": "flag_ledger_squeezed" },
+            { "type": "logChronicle", "category": "intrigue", "text": "💰 憑藉確鑿鐵證，你迫使{{actor.steward.name}}繳納 175 金雙倍賠償並留下把柄。" }
+          ],
+          "nextEventId": "evt_ledger_act3_reckoning",
+          "delayDays": [45, 75]
+        }
+      ]
+    },
+    {
+      "id": "evt_ledger_act3_reckoning",
+      "chainId": "chain_double_ledger",
+      "act": 3,
+      "entryPoint": false,
+      "category": "intrigue",
+      "actors": {
+        "steward": {
+          "source": "inherit_from_chain",
+          "onInvalid": "fallback_anonymous"
+        }
+      },
+      "trigger": {
+        "hasFlags": ["flag_ledger_active"]
+      },
+      "presentation": {
+        "title": "餘波：忠犬抑或毒蛇",
+        "theme": "court",
+        "portraitActor": "steward",
+        "body": "雙重帳本案的餘震終於在{{realm.name}}的宮廷中發酵。圍繞{{actor.steward.name}}與各地稅官的利益網已浮出水面，此刻正是為這場風波劃下句點的最終抉擇。"
+      },
+      "options": [
+        {
+          "id": "opt_deploy_strong_hook_reforms",
+          "label": "動用強把柄推動王室清丈核稅",
+          "badge": "hook_strong",
+          "flavorText": "「拿你的罪證作擔保，替朕把全國稅簿徹底清查一遍！」",
+          "tooltip": "消耗／冷卻對財政大臣的強把柄，獲得 +40 威望與「王室清丈核稅」（稅收 +12%，持續 730 天）。",
+          "requirement": { "hasHookOn": { "actor": "steward", "minStrength": "strong", "readyOnly": true } },
+          "showWhenLocked": true,
+          "lockedHint": "需持有對財政大臣的可用強把柄",
+          "effects": [
+            { "type": "consumeHook", "actor": "steward" },
+            { "type": "addPrestige", "amount": 40 },
+            { "type": "addRealmModifier", "id": "mod_royal_audit_reform", "label": "王室清丈核稅", "stat": "tax_mult", "amount": 0.12, "durationDays": 730 },
+            { "type": "clearFlag", "flag": "flag_ledger_active" },
+            { "type": "setFlag", "flag": "flag_ledger_resolved" },
+            { "type": "logChronicle", "category": "realm", "text": "👑 你以強把柄驅使{{actor.steward.name}}推行「王室清丈核稅」，國庫稅收大增 +12%！" }
+          ],
+          "nextEventId": null
+        },
+        {
+          "id": "opt_broker_vassal_compromise",
+          "label": "出資安撫封臣、平息風波（-30 金）",
+          "badge": "default",
+          "flavorText": "「破財消災，讓朝野恢復秩序。」",
+          "tooltip": "花費 30 金幣、獲得 +20 威望，結束雙重帳本事件鏈。",
+          "requirement": { "notFlags": ["flag_ledger_ignored"] },
+          "showWhenLocked": false,
+          "effects": [
+            { "type": "addGold", "amount": -30 },
+            { "type": "addPrestige", "amount": 20 },
+            { "type": "clearFlag", "flag": "flag_ledger_active" },
+            { "type": "setFlag", "flag": "flag_ledger_resolved" },
+            { "type": "logChronicle", "category": "realm", "text": "📜 你以 30 金安撫各方封臣，雙重帳本案就此平息。" }
+          ],
+          "nextEventId": null
+        },
+        {
+          "id": "opt_swallow_ignored_scandal",
+          "label": "醜聞爆發，被迫自掏腰包善後（-80 金）",
+          "badge": "risk",
+          "flavorText": "「當初的縱容終究反噬了王室威信……」",
+          "tooltip": "損失 80 金幣與 30 威望，結束雙重帳本事件鏈。",
+          "requirement": { "hasFlags": ["flag_ledger_ignored"] },
+          "showWhenLocked": false,
+          "effects": [
+            { "type": "addGold", "amount": -80 },
+            { "type": "addPrestige", "amount": -30 },
+            { "type": "clearFlag", "flag": "flag_ledger_active" },
+            { "type": "setFlag", "flag": "flag_ledger_resolved" },
+            { "type": "logChronicle", "category": "realm", "text": "💥 昔日縱容的雙重帳本醜聞徹底爆發，王室損失 80 金與 30 威望方才收場。" }
+          ],
+          "nextEventId": null
+        }
+      ]
+    }
+  ]
+}

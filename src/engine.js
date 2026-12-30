@@ -107,6 +107,8 @@ export class CK1444Engine {
           steward: 'tax',
           spymaster: 'scheme',
         },
+        councilDays: { chancellor: 0, marshal: 0, steward: 0, spymaster: 0 },
+        realmModifiers: [],
         vassals,
         factionDiscontent: 0,
         opinions: {},
@@ -369,8 +371,15 @@ export class CK1444Engine {
     pushMod('神羅帝國改革', hreReformTax);
     pushMod('戰爭疲憊', exhTax);
     pushMod('破產懲罰', bankTax);
+    let modTaxSum = 0;
+    for (const m of (r.realmModifiers || [])) {
+      if (m.stat === 'tax_mult' && m.amount) {
+        pushMod(m.label, m.amount);
+        modTaxSum += m.amount;
+      }
+    }
 
-    const totalTaxMod = 1 + steMod + traitTax + govTax + stewardTax + crownTax + contractTax + lsTax + hreReformTax + exhTax + bankTax;
+    const totalTaxMod = 1 + steMod + traitTax + govTax + stewardTax + crownTax + contractTax + lsTax + hreReformTax + exhTax + bankTax + modTaxSum;
 
     let provTax = 0;
     for (const p of provs) {
@@ -1094,6 +1103,8 @@ export class CK1444Engine {
     if (!valid[role]) return { ok: false, msg: '無效內閣職位' };
     if (!valid[role].includes(task)) return { ok: false, msg: '無效內閣任務' };
     r.council[role] = task;
+    if (!r.councilDays) r.councilDays = { chancellor: 0, marshal: 0, steward: 0, spymaster: 0 };
+    r.councilDays[role] = 0;
     this._bumpRev('economy', 'panel');
     return { ok: true, data: { role, task } };
   }
@@ -1109,8 +1120,8 @@ export class CK1444Engine {
 
   setSpeed(n) {
     if (!this.state) return { ok: false, msg: '尚未開始遊戲' };
-    if (!Number.isInteger(n) || n < 1 || n > 5) {
-      return { ok: false, msg: '遊戲速度必須為 1 至 5 的整數' };
+    if (!Number.isInteger(n) || n < 1 || n > 3) {
+      return { ok: false, msg: '遊戲速度必須為 1 至 3 的整數' };
     }
     this.state.speed = n;
     return { ok: true, data: { speed: n } };
@@ -1327,6 +1338,9 @@ export class CK1444Engine {
       const res = this.setVassalContract(rid, targetId, newTax, newLevy, true);
       if (!res.ok) return res;
       consumeHook(false);
+      if (rid === this.state.playerId) {
+        this._log('intrigue', `🗝 密室亮出把柄，迫使封臣「${v.name}」無條件簽署重義務契約！`);
+      }
       this._bumpRev('economy', 'panel');
       return { ok: true, msg: '已動用把柄強制提高封臣契約且無好感懲罰', data: res.data };
     }
@@ -1357,6 +1371,9 @@ export class CK1444Engine {
         married = mRes.ok;
       }
       consumeHook(true);
+      if (rid === this.state.playerId) {
+        this._log('intrigue', `🗝 以秘辛要脅「${tr.name}」，迫使其好感大增並促成王室同盟！`);
+      }
       this._bumpRev('map', 'panel');
       return { ok: true, data: { opinion: tr.opinions[rid], allied: married || r.allies.includes(targetId) } };
     }
@@ -1376,6 +1393,95 @@ export class CK1444Engine {
     }
 
     return { ok: false, msg: '無效的把柄行動' };
+  }
+
+  // --- Phase 3B: Government Unique Actions ---
+
+  getGovUniqueActions(rid) {
+    const r = this.state.realms[rid];
+    if (!r || !r.alive) return [];
+    const cd = Math.max(0, (r.govActionCooldownUntil || 0) - (this.state.totalDays || 0));
+    const map = {
+      feudal: [
+        { id: 'estates_general', label: '🏛 召開三級會議', desc: '消耗 20 威望 → 全封臣好感 +12、稅收 +8%（180天）', cd },
+      ],
+      republic: [
+        { id: 'grand_council_trade', label: '⛵ 大議會特許商團', desc: '消耗 30 威望 → 立即獲 +95 金、稅收 +10%（180天）', cd },
+      ],
+      empire: [
+        { id: 'golden_bull', label: '🦅 頒布帝國黃金詔書', desc: '花費 45 金 → 威望 +65、全封臣好感 +10', cd },
+      ],
+      order: [
+        { id: 'crusader_call', label: '✠ 號召歐陸聖戰騎士', desc: '消耗 60 虔誠 → 立即補充 +900 兵源、威望 +30', cd },
+      ],
+      theocracy: [
+        { id: 'papal_indulgence', label: '⛪ 頒布教會敕令', desc: '消耗 50 虔誠 → 立即獲 +110 金、壓力 -15', cd },
+      ],
+      sultanate: [
+        { id: 'janissary_levy', label: '⚔ 徵召新軍禁衛', desc: '花費 40 金 → 立即補充 +1,100 兵源、威望 +25', cd },
+      ],
+      horde: [
+        { id: 'great_kurultai', label: '🐺 召開大忽里台', desc: '花費 40 金 → 立即補充 +1,100 兵源、威望 +25', cd },
+      ],
+    };
+    return map[r.gov] || map.feudal;
+  }
+
+  performGovAction(rid, actionId) {
+    const r = this.state.realms[rid];
+    if (!r || !r.alive) return { ok: false, msg: '無效國家' };
+    const nowDay = this.state.totalDays || 0;
+    if ((r.govActionCooldownUntil || 0) > nowDay) {
+      return { ok: false, msg: `政體國策冷卻中（尚餘 ${r.govActionCooldownUntil - nowDay} 天）` };
+    }
+    const pushMod = (id, label, amount, days) => {
+      r.realmModifiers = (r.realmModifiers || []).filter(m => m.id !== id);
+      r.realmModifiers.push({ id, label, stat: 'tax_mult', amount, remainingDays: days });
+    };
+
+    if (actionId === 'estates_general') {
+      if (r.prestige < 20) return { ok: false, msg: '威望不足 20' };
+      r.prestige -= 20;
+      for (const v of (r.vassals || [])) v.opinion = clamp((v.opinion || 0) + 12, -100, 100);
+      pushMod('mod_gov_estates', '三級會議協稅', 0.08, 180);
+      this._log('realm', `🏛 ${r.name}召開三級會議，安撫封臣並獲准徵收特別協稅（+8%）！`);
+    } else if (actionId === 'grand_council_trade') {
+      if (r.prestige < 30) return { ok: false, msg: '威望不足 30' };
+      r.prestige -= 30;
+      r.gold += 95;
+      pushMod('mod_gov_trade', '大議會特許航運', 0.10, 180);
+      this._log('economy', `⛵ ${r.name}大議會批准遠洋特許商團，獲利 +95 金且稅收 +10%！`);
+    } else if (actionId === 'golden_bull') {
+      if (r.gold < 45) return { ok: false, msg: '金幣不足 45' };
+      r.gold -= 45;
+      r.prestige += 65;
+      for (const v of (r.vassals || [])) v.opinion = clamp((v.opinion || 0) + 10, -100, 100);
+      this._log('realm', `🦅 ${r.name}頒布帝國黃金詔書，確立皇室正統並大幅提振威望！`);
+    } else if (actionId === 'crusader_call') {
+      if (r.piety < 60) return { ok: false, msg: '虔誠不足 60' };
+      r.piety -= 60;
+      r.manpowerPool = Math.min(this.getMaxLevies(rid) * 1.25, (r.manpowerPool || 0) + 900);
+      r.prestige += 30;
+      this._log('military', `✠ ${r.name}號召歐陸聖戰騎士馳援，補充 900 精銳兵源！`);
+    } else if (actionId === 'papal_indulgence') {
+      if (r.piety < 50) return { ok: false, msg: '虔誠不足 50' };
+      r.piety -= 50;
+      r.gold += 110;
+      r.stress = Math.max(0, (r.stress || 0) - 15);
+      this._log('economy', `⛪ ${r.name}頒布教會敕令，募集 110 金奉獻並舒緩君主壓力。`);
+    } else if (actionId === 'janissary_levy' || actionId === 'great_kurultai') {
+      if (r.gold < 40) return { ok: false, msg: '金幣不足 40' };
+      r.gold -= 40;
+      r.manpowerPool = Math.min(this.getMaxLevies(rid) * 1.25, (r.manpowerPool || 0) + 1100);
+      r.prestige += 25;
+      this._log('military', `⚔ ${r.name}動員精銳禁衛與部族戰士，迅速補充 1,100 兵源！`);
+    } else {
+      return { ok: false, msg: '無效的政體國策' };
+    }
+
+    r.govActionCooldownUntil = nowDay + 180;
+    this._bumpRev('economy', 'panel');
+    return { ok: true, msg: '已執行政體專屬國策！' };
   }
 
   // --- Player & AI Actions ---

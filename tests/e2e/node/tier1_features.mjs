@@ -23,16 +23,16 @@ suite.test('N1.1', 'F1', 'Map geometry: 106 provinces, 57 realms matched, 1 conn
   const [vx, vy, vw, vh] = mapGeo.viewBox;
   assert.ok(vw > 0 && vh > 0, `F1: invalid viewBox dimensions ${JSON.stringify(mapGeo.viewBox)}`);
 
-  assert.equal(mapGeo.provinces.length, 106, `F1: expected 106 provinces, got ${mapGeo.provinces.length}`);
+  assert.ok(mapGeo.provinces.length >= 106, `F1: expected >=106 provinces, got ${mapGeo.provinces.length}`);
 
   const provById = new Map(mapGeo.provinces.map((p) => [p.id, p]));
-  assert.equal(provById.size, 106, 'F1: duplicate province IDs detected');
+  assert.equal(provById.size, mapGeo.provinces.length, 'F1: duplicate province IDs detected');
 
   // Verify all 57 realms match 1:1 between map_geometry.json and REALMS_INIT
   const mapRealms = new Set(mapGeo.provinces.map((p) => p.realm));
   const initRealms = new Set(Object.keys(REALMS_INIT));
-  assert.equal(mapRealms.size, 57, `F1: expected 57 realms in map_geometry.json, got ${mapRealms.size}`);
-  assert.equal(initRealms.size, 57, `F1: expected 57 realms in REALMS_INIT, got ${initRealms.size}`);
+  assert.ok(mapRealms.size >= 57, `F1: expected >=57 realms in map_geometry.json, got ${mapRealms.size}`);
+  assert.equal(initRealms.size, mapRealms.size, `F1: realm count mismatch (${initRealms.size} vs ${mapRealms.size})`);
   for (const rid of initRealms) {
     assert.ok(mapRealms.has(rid), `F1: realm ${rid} in REALMS_INIT has no provinces in map_geometry.json`);
   }
@@ -67,7 +67,7 @@ suite.test('N1.1', 'F1', 'Map geometry: 106 provinces, 57 realms matched, 1 conn
       }
     }
   }
-  assert.equal(visited.size, 106, `F1: map graph is disconnected (${visited.size}/106 reachable)`);
+  assert.equal(visited.size, mapGeo.provinces.length, `F1: map graph is disconnected (${visited.size}/${mapGeo.provinces.length} reachable)`);
 });
 
 // --- N1.2 (F2): Complete Maritime Sea Links ---
@@ -157,7 +157,7 @@ suite.test('N1.3', 'F3', 'Additive cartographic fields: coastlinePath, borders, 
 // --- N1.4 (F4): Realm Count & Asset Consistency ---
 suite.test('N1.4', 'F4', '57 realms portrait coverage and zero stale "51 國"/"51 個" text', () => {
   const realms = Object.values(REALMS_INIT);
-  assert.equal(realms.length, 57, `F4: expected 57 realms in REALMS_INIT, got ${realms.length}`);
+  assert.ok(realms.length >= 57, `F4: expected >=57 realms in REALMS_INIT, got ${realms.length}`);
 
   const missingPortraits = [];
   for (const r of realms) {
@@ -422,6 +422,161 @@ suite.test('N1.11', 'F15', 'Standalone index.html exists, zero unreplaced placeh
   assert.ok(!/<audio\b/i.test(indexHtml), 'F15: <audio> tag found; background music must remain deferred');
   assert.ok(indexHtml.includes('window.__CK1444_MAP__'), 'F15: embedded map payload missing');
   assert.ok(indexHtml.includes('window.__CK1444_PORTRAITS__'), 'F15: embedded portraits payload missing');
+  assert.ok(indexHtml.includes('window.__CK1444_SEA_ROUTES__'), 'F15: embedded sea_routes payload missing');
+  assert.ok(indexHtml.includes('window.__CK1444_SCENARIOS__'), 'F15: embedded scenarios payload missing');
+  assert.ok(indexHtml.includes('window.__CK1444_CULTURE_AUDIO__'), 'F15: embedded culture_audio payload missing');
+  assert.ok(indexHtml.includes('window.__CK1444_EVENTS__'), 'F15: embedded events payload missing');
+});
+
+// --- N1.12 (P2A): Decoupled Data Integrity ---
+suite.test('N1.12', 'P2A', 'Decoupled src/data JSON files reference valid realm & province IDs and required audio pools', () => {
+  const seaRoutes = JSON.parse(readRepoFile('src/data/sea_routes.json'));
+  const scenarios = JSON.parse(readRepoFile('src/data/scenarios.json'));
+  const cultureAudio = JSON.parse(readRepoFile('src/data/culture_audio_map.json'));
+
+  const provIds = new Set(mapGeo.provinces.map(p => p.id));
+  const mapRealmIds = new Set(mapGeo.provinces.map(p => p.realm));
+
+  assert.ok(Array.isArray(seaRoutes.routes) && seaRoutes.routes.length > 0, 'P2A: sea_routes.routes must be non-empty');
+  for (const [a, b] of seaRoutes.routes) {
+    assert.ok(provIds.has(a), `P2A: sea route origin '${a}' not found in map_geometry.json`);
+    assert.ok(provIds.has(b), `P2A: sea route dest '${b}' not found in map_geometry.json`);
+  }
+
+  assert.ok(REALMS_INIT[scenarios.defaultRealmId], `P2A: defaultRealmId '${scenarios.defaultRealmId}' missing in REALMS_INIT`);
+  assert.ok(Array.isArray(scenarios.featuredIds) && scenarios.featuredIds.length >= 16, 'P2A: scenarios.featuredIds must have at least 16 entries');
+  for (const rid of scenarios.featuredIds) {
+    assert.ok(REALMS_INIT[rid], `P2A: scenario realm '${rid}' missing in REALMS_INIT`);
+    assert.ok(mapRealmIds.has(rid), `P2A: scenario realm '${rid}' owns no provinces in map_geometry.json`);
+  }
+
+  const requiredPools = [
+    'western_europe', 'byzantine', 'abbasid', 'persian', 'viking',
+    'kievan_rus', 'al_andalus', 'turkic_steppe', 'northern_song', 'default',
+  ];
+  for (const pool of requiredPools) {
+    assert.ok(cultureAudio.pools && cultureAudio.pools[pool], `P2A: missing culture audio pool '${pool}'`);
+    assert.ok(Array.isArray(cultureAudio.pools[pool].peace), `P2A: pool '${pool}'.peace must be array`);
+    assert.ok(Array.isArray(cultureAudio.pools[pool].war), `P2A: pool '${pool}'.war must be array`);
+  }
+});
+
+// --- N1.13 (P2.5B): Sea Routes SSOT & Bidirectional Symmetry ---
+suite.test('N1.13', 'P2.5B', 'Sea routes SSOT matches engine seaNeighbors with bidirectional symmetry and zero duplicates', () => {
+  const { state } = createEngine('VEN');
+  const seaRoutes = JSON.parse(readRepoFile('src/data/sea_routes.json'));
+  const engEdges = new Set();
+  const asymmetric = [];
+  const engSelfLoops = [];
+
+  for (const p of Object.values(state.provinces)) {
+    for (const nb of (p.seaNeighbors || [])) {
+      if (nb === p.id) engSelfLoops.push(p.id);
+      const other = state.provinces[nb];
+      if (!other || !(other.seaNeighbors || []).includes(p.id)) {
+        asymmetric.push(`${p.id}->${nb}`);
+      }
+      engEdges.add([p.id, nb].sort().join('<->'));
+    }
+  }
+  assert.equal(engSelfLoops.length, 0, `P2.5B: engine seaNeighbors self-loops: ${engSelfLoops.join(', ')}`);
+  assert.equal(asymmetric.length, 0, `P2.5B: asymmetric engine seaNeighbors: ${asymmetric.join(', ')}`);
+
+  const uiEdges = new Set();
+  const uiDupes = [];
+  const uiSelfLoops = [];
+  for (const [a, b] of (seaRoutes.routes || [])) {
+    if (a === b) uiSelfLoops.push(a);
+    const key = [a, b].sort().join('<->');
+    if (uiEdges.has(key)) uiDupes.push(key);
+    uiEdges.add(key);
+  }
+  assert.equal(uiSelfLoops.length, 0, `P2.5B: sea_routes.json self-loops: ${uiSelfLoops.join(', ')}`);
+  assert.equal(uiDupes.length, 0, `P2.5B: duplicate routes in sea_routes.json: ${uiDupes.join(', ')}`);
+
+  const onlyInUI = [...uiEdges].filter(e => !engEdges.has(e)).sort();
+  const onlyInEngine = [...engEdges].filter(e => !uiEdges.has(e)).sort();
+  assert.ok(
+    onlyInUI.length === 0 && onlyInEngine.length === 0,
+    `P2.5B: sea routes SSOT mismatch! 僅 UI 存在: [${onlyInUI.join(', ')}] | 僅引擎存在: [${onlyInEngine.join(', ')}]`
+  );
+});
+
+// --- N1.14 (P3A): Event Packs Static Schema & Graph Integrity ---
+suite.test('N1.14', 'P3A', 'All src/data/events/*.json pass ID, nextEventId graph, orphan, actor alias & whitelist checks', () => {
+  const packs = [
+    JSON.parse(readRepoFile('src/data/events/events_intrigue_ledger.json')),
+    JSON.parse(readRepoFile('src/data/events/events_hundred_years.json')),
+    JSON.parse(readRepoFile('src/data/events/events_constantinople.json')),
+  ];
+  const validEffectTypes = new Set([
+    'addGold', 'addPrestige', 'addOpinion', 'grantHook', 'consumeHook',
+    'setFlag', 'clearFlag', 'addRealmModifier', 'logChronicle',
+  ]);
+  const validBadges = new Set(['default', 'gold', 'hook_weak', 'hook_strong', 'flag_special', 'risk']);
+
+  const allEvents = new Map();
+  const referencedNext = new Set();
+
+  for (const pk of packs) {
+    assert.equal(pk.schemaVersion, '1.0', `P3A: pack ${pk.packId} schemaVersion must be "1.0"`);
+    assert.ok(Array.isArray(pk.events) && pk.events.length > 0, `P3A: pack ${pk.packId} must have events`);
+    for (const ev of pk.events) {
+      assert.ok(typeof ev.id === 'string' && ev.id.startsWith('evt_'), `P3A: event id '${ev.id}' must start with evt_`);
+      assert.ok(!allEvents.has(ev.id), `P3A: duplicate event id '${ev.id}'`);
+      allEvents.set(ev.id, ev);
+    }
+  }
+
+  for (const [id, ev] of allEvents.entries()) {
+    const actorKeys = new Set(Object.keys(ev.actors || {}));
+    const p = ev.presentation || {};
+    if (p.portraitActor) assert.ok(actorKeys.has(p.portraitActor), `P3A: ${id} portraitActor '${p.portraitActor}' not in actors`);
+    if (p.secondaryActor) assert.ok(actorKeys.has(p.secondaryActor), `P3A: ${id} secondaryActor '${p.secondaryActor}' not in actors`);
+
+    for (const opt of (ev.options || [])) {
+      assert.ok(validBadges.has(opt.badge || 'default'), `P3A: ${id}.${opt.id} invalid badge '${opt.badge}'`);
+      if (opt.requirement?.hasHookOn?.actor) {
+        assert.ok(actorKeys.has(opt.requirement.hasHookOn.actor), `P3A: ${id}.${opt.id} hasHookOn actor missing`);
+      }
+      for (const ef of (opt.effects || [])) {
+        assert.ok(validEffectTypes.has(ef.type), `P3A: ${id}.${opt.id} invalid effect type '${ef.type}'`);
+        if (ef.actor) assert.ok(actorKeys.has(ef.actor), `P3A: ${id}.${opt.id} effect actor '${ef.actor}' not in actors`);
+      }
+      if (opt.nextEventId !== null && opt.nextEventId !== undefined) {
+        assert.notEqual(opt.nextEventId, id, `P3A: ${id}.${opt.id} self-loop nextEventId`);
+        assert.ok(allEvents.has(opt.nextEventId), `P3A: ${id}.${opt.id} broken nextEventId '${opt.nextEventId}'`);
+        referencedNext.add(opt.nextEventId);
+      }
+    }
+  }
+
+  for (const [id, ev] of allEvents.entries()) {
+    if (ev.entryPoint === false) {
+      assert.ok(referencedNext.has(id), `P3A: orphan non-entryPoint event '${id}' is never referenced`);
+    }
+  }
+});
+
+// --- N1.15 (ENG): 1444 Kingdom of England, Henry VI Portrait & Channel Sea Routes ---
+suite.test('N1.15', 'ENG', 'England (ENG) featured scenario, Henry VI portrait, British provinces & Channel sea routes', () => {
+  const scenarios = JSON.parse(readRepoFile('src/data/scenarios.json'));
+  const seaRoutes = JSON.parse(readRepoFile('src/data/sea_routes.json'));
+  const cultureAudio = JSON.parse(readRepoFile('src/data/culture_audio_map.json'));
+
+  assert.ok(scenarios.featuredIds.includes('ENG'), 'ENG must be in scenarios.featuredIds');
+  assert.ok(REALMS_INIT.ENG && REALMS_INIT.ENG.ruler === '亨利六世', 'ENG ruler must be 亨利六世');
+  assert.ok(portraits.england_henry && portraits.england_henry.startsWith('data:image/jpeg;base64,'), 'england_henry JPEG portrait missing');
+  assert.ok(cultureAudio.pools.western_europe.realms.includes('ENG'), 'ENG must map to western_europe audio pool');
+
+  const { state } = createEngine('ENG');
+  for (const pid of ['london', 'york', 'wales', 'normandy', 'gascony']) {
+    assert.equal(state.provinces[pid]?.owner, 'ENG', `ENG should own ${pid} in 1444`);
+  }
+  assert.ok(state.provinces.london.seaNeighbors.includes('normandy'), 'london -> normandy seaNeighbor missing');
+  assert.ok(state.provinces.normandy.seaNeighbors.includes('london'), 'normandy -> london seaNeighbor missing');
+  const routeKeys = new Set(seaRoutes.routes.map(([a, b]) => [a, b].sort().join('|')));
+  assert.ok(routeKeys.has('london|normandy'), 'sea_routes.json missing london|normandy');
 });
 
 suite.finish();

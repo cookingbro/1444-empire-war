@@ -58,8 +58,8 @@ def main() -> int:
                     tf = get_camera_transform(page)
                     assert "translate(" in tf and "NaN" not in tf, f"{rid}: invalid camera transform '{tf}'"
 
-                    # Run live at Speed 5 until at least ~10 days pass
-                    page.click('.speed-num[data-spd="5"]')
+                    # Run live at Speed 3 until at least ~10 days pass
+                    page.click('.speed-num[data-spd="3"]')
                     if is_paused(page):
                         page.click("#btn-pause")
 

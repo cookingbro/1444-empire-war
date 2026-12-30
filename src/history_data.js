@@ -163,8 +163,8 @@ export const REALMS_INIT = {
     gold: 240, prestige: 310, piety: 170, capital: 'london',
     allies: ['POR'], rivals: ['FRA', 'SCO'],
     claims: ['paris', 'edinburgh', 'dublin'],
-    blurb: '守住諾曼第與阿基坦的大陸領地，並提防國內玫瑰戰爭與北方蘇格蘭的威脅。',
-    featured: false, difficulty: '中等',
+    blurb: '《圖爾休戰》脆弱難支，約克公爵理查與蘭開斯特派系暗潮洶湧；守住諾曼第與波爾多橋頭堡，在玫瑰戰爭前夜穩固王權。',
+    featured: true, difficulty: '中等',
   },
   SCO: {
     id: 'SCO', name: '蘇格蘭王國', nameEn: 'SCOTLAND', title: '國王',

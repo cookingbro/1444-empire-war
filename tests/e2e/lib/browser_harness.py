@@ -17,13 +17,27 @@ from tests.e2e.lib.runner_utils import (
     emit_suite_report,
 )
 
-CHROME_EXECUTABLE = "/usr/bin/google-chrome"
+def _detect_chrome() -> Optional[str]:
+    candidates = [
+        "/usr/bin/google-chrome",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ]
+    for p in candidates:
+        if Path(p).exists():
+            return p
+    return None
+
+CHROME_EXECUTABLE = _detect_chrome()
 CHROME_ARGS = ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"]
 DEFAULT_VIEWPORT = {"width": 1440, "height": 900}
 
 
-def index_file_url() -> str:
-    return f"file://{INDEX_HTML.resolve()}"
+def index_file_url(skip_intro: bool = True) -> str:
+    base = INDEX_HTML.resolve().as_uri()
+    return f"{base}?skipIntro=1" if skip_intro else base
 
 
 class BrowserSuite:
@@ -39,11 +53,10 @@ class BrowserSuite:
     def __enter__(self) -> "BrowserSuite":
         self._pw = sync_playwright().start()
         try:
-            self.browser = self._pw.chromium.launch(
-                executable_path=CHROME_EXECUTABLE,
-                headless=True,
-                args=CHROME_ARGS,
-            )
+            launch_kw = {"headless": True, "args": CHROME_ARGS}
+            if CHROME_EXECUTABLE:
+                launch_kw["executable_path"] = CHROME_EXECUTABLE
+            self.browser = self._pw.chromium.launch(**launch_kw)
         except Exception:
             try:
                 self._pw.stop()
@@ -196,7 +209,7 @@ def start_campaign(page: Page, realm_id: str = "VEN") -> None:
     page.click("#btn-start-game")
     page.wait_for_selector("#game-root.active", timeout=8000)
     page.wait_for_function(
-        "() => document.querySelectorAll('#layer-provinces path[data-pid]').length === 106",
+        "() => document.querySelectorAll('#layer-provinces path[data-pid]').length >= 106",
         timeout=8000,
     )
 

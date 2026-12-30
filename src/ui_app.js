@@ -2,6 +2,8 @@ import {
   LIFESTYLES, TRAITS, TERRAIN_INFO, RELIGIONS, GOV_TYPES, MAA_TYPES, BUILDINGS, REALMS_INIT,
 } from './history_data.js';
 import { CK1444Engine } from './engine.js';
+import { EventEngine } from './event_engine.js';
+import { AudioDirector } from './audio_manager.js';
 
 
 // Safe storage: sandboxed iframes / privacy modes make window.localStorage throw -> fall back to memory
@@ -17,19 +19,30 @@ const STORE = (() => {
 
 const MAP_GEO = window.__CK1444_MAP__;
 const PORTRAITS = window.__CK1444_PORTRAITS__;
+const SEA_ROUTES_DATA = window.__CK1444_SEA_ROUTES__ || { routes: MAP_GEO?.seaLinks || [] };
+const SCENARIOS_DATA = window.__CK1444_SCENARIOS__ || { defaultRealmId: 'VEN', featuredIds: [] };
+const CULTURE_AUDIO_MAP = window.__CK1444_CULTURE_AUDIO__ || { pools: { default: { peace: [], war: [] } } };
+const EVENTS_PACKS = window.__CK1444_EVENTS__ || [];
 
 const engine = new CK1444Engine(MAP_GEO);
+const eventEngine = new EventEngine(engine, EVENTS_PACKS, CULTURE_AUDIO_MAP);
+window.__ckEvents = eventEngine;
 
 // UI State
 const ui = {
   screen: 'title',       // title | game
   titleTab: 'featured',  // featured | freepick
-  pickedRealm: 'VEN',
+  pickedRealm: SCENARIOS_DATA.defaultRealmId || 'VEN',
   leftTab: 'ruler',      // ruler | military | vassals | intrigue | wars | chronicle
   dockCollapsed: false,
   mapMode: 'political',  // political | diplomacy | religion | economy | terrain
   selectedProvId: null,
   selectedArmyId: null,
+  selectedBattleId: null,
+  battleReceipt: null,
+  lastBattleSnap: null,
+  ecoPopoverPinned: false,
+  ecoPopoverHover: false,
   peaceWarId: null,
   peaceSelectedProvs: new Set(),
   sfxEnabled: true,
@@ -37,46 +50,73 @@ const ui = {
   dragging: false,
   dragMoved: false,
   dragStart: { x: 0, y: 0, tx: 0, ty: 0 },
+  pointerDownInPanel: false,
+  deferredPanelRender: false,
+  lastAutoPanelRender: 0,
 };
 
-// Lightweight WebAudio medieval UI feedback (NO BGM as requested)
-let audioCtx = null;
+// Medieval strategy UI SFX (CC0 Kenney Interface Sounds + warm EQ, pure file:// compatible)
+const SFX_FILES = {
+  click: 'assets/sfx/click.mp3',
+  tab: 'assets/sfx/tab.mp3',
+  coin: 'assets/sfx/coin.mp3',
+  horn: 'assets/sfx/horn.mp3',
+  cancel: 'assets/sfx/cancel.mp3',
+  error: 'assets/sfx/error.mp3',
+};
+const sfxPool = {};
+let lastSfxTime = 0;
+let lastSfxKind = '';
+
 function playSfx(kind = 'click') {
   if (!ui.sfxEnabled) return;
+  const nowMs = performance.now();
+  // Prevent duplicate click + specific sound within 45ms
+  if (nowMs - lastSfxTime < 45 && kind === lastSfxKind) return;
+  lastSfxTime = nowMs;
+  lastSfxKind = kind;
+  const src = SFX_FILES[kind] || SFX_FILES.click;
   try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const now = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    if (kind === 'click') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(340, now);
-      osc.frequency.exponentialRampToValueAtTime(160, now + 0.055);
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-      osc.start(now); osc.stop(now + 0.06);
-    } else if (kind === 'coin') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1180, now);
-      osc.frequency.setValueAtTime(1560, now + 0.05);
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.start(now); osc.stop(now + 0.18);
-    } else if (kind === 'horn') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(196, now);
-      osc.frequency.linearRampToValueAtTime(293.6, now + 0.25);
-      gain.gain.setValueAtTime(0.055, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
-      osc.start(now); osc.stop(now + 0.52);
+    let a = sfxPool[kind];
+    if (!a) {
+      a = new Audio(src);
+      a.preload = 'none';
+      sfxPool[kind] = a;
     }
+    a.volume = 0.55;
+    a.currentTime = 0;
+    const p = a.play();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
   } catch (_) {}
 }
 
+// Dynamic Cultural BGM Director (AudioDirector, pure file:// compatible)
+const audioDirector = new AudioDirector(CULTURE_AUDIO_MAP);
+window.__ckAudio = audioDirector;
+
+function syncBgmUI(st = audioDirector.getState()) {
+  const btn = document.getElementById('btn-bgm');
+  const slider = document.getElementById('bgm-volume');
+  const statusEl = document.getElementById('bgm-status');
+  if (btn) {
+    btn.textContent = st.muted ? '🔇' : '🎵';
+    btn.classList.toggle('active', !st.muted);
+    btn.title = st.muted ? '開啟文化配樂' : '靜音文化配樂';
+  }
+  if (slider) {
+    slider.value = String(Math.round(st.volume * 100));
+    slider.disabled = st.muted;
+  }
+  if (statusEl) {
+    const moodLbl = st.muted ? '靜音' : (st.inSilenceGap ? '留白' : (st.mood === 'war' ? '戰時' : '和平'));
+    statusEl.textContent = `${st.regionLabel}·${moodLbl}`;
+    statusEl.title = `${st.regionLabel} (${st.activeRegion}) · ${moodLbl}${st.currentTrack ? ' · ' + st.currentTrack : ''}`;
+  }
+}
+audioDirector.onChange(syncBgmUI);
+
 function toast(msg, isErr = false) {
+  if (isErr) playSfx('error');
   const box = document.getElementById('toast-box');
   const el = document.createElement('div');
   el.className = 'toast' + (isErr ? ' err' : '');
@@ -107,10 +147,7 @@ function renderTitleScreen() {
   document.getElementById('game-root').classList.remove('active');
 
   const hasSave = [1, 2, 3].some(i => STORE.getItem(`ck1444_slot_${i}`));
-  const featuredIds = [
-    'VEN', 'FLO', 'TEU', 'WAL', 'ALB', 'SCO', 'GRA',
-    'BYZ', 'TUR', 'FRA', 'HAB', 'CAS', 'BUR', 'POL', 'HUN', 'MOS',
-  ];
+  const featuredIds = SCENARIOS_DATA.featuredIds || [];
 
   const tabFeatured = document.getElementById('tab-featured');
   const tabFreepick = document.getElementById('tab-freepick');
@@ -154,6 +191,7 @@ function renderTitleScreen() {
       el.onclick = () => {
         playSfx('click');
         ui.pickedRealm = el.dataset.pick;
+        audioDirector.setContext(ui.pickedRealm, 'peace');
         renderTitleScreen();
       };
       el.ondblclick = () => startCampaign(el.dataset.pick);
@@ -232,6 +270,9 @@ function startCampaign(realmId, loadedJson = null) {
   ui.screen = 'game';
   ui.selectedProvId = engine.state.realms[engine.state.playerId]?.capital || null;
   ui.selectedArmyId = null;
+  ui.preEventPaused = null;
+  eventEngine.reset();
+  audioDirector.setContext(engine.state.playerId, 'peace');
   document.getElementById('title-screen').style.display = 'none';
   document.getElementById('game-root').classList.add('active');
   buildStaticMapDOM();
@@ -251,11 +292,19 @@ function buildStaticMapDOM() {
   provLayer.innerHTML = '';
   occLayer.innerHTML = '';
   seaLayer.innerHTML = '';
+  mapCache.provFill.clear();
+  mapCache.provCls.clear();
+  mapCache.occSig = null;
+  mapCache.labelSig = null;
+  mapCache.armySig = null;
+  mapCache.lastMarchSignature = null;
+  clearMarchPreview();
   provPathMap.clear();
 
   // Sea lanes
   const pById = engine.state.provinces;
-  for (const [aId, bId] of MAP_GEO.seaLinks) {
+  const seaRoutes = SEA_ROUTES_DATA.routes || MAP_GEO.seaLinks || [];
+  for (const [aId, bId] of seaRoutes) {
     const a = pById[aId]; const b = pById[bId];
     if (!a || !b) continue;
     const line = document.createElementNS(SVG_NS, 'line');
@@ -315,6 +364,48 @@ function getProvinceFill(p) {
   return owner?.color || '#888';
 }
 
+const ckPerf = {
+  marchLayerRedraws: 0,
+  previewRedraws: 0,
+  previewCalcCount: 0,
+};
+window.__ckPerf = ckPerf;
+
+const mapCache = {
+  provFill: new Map(),
+  provCls: new Map(),
+  occSig: null,
+  labelSig: null,
+  armySig: null,
+  lastMarchSignature: null,
+};
+
+function renderMarchLayer(s, zoom, scaleInv) {
+  const marchLayer = document.getElementById('layer-march');
+  if (!marchLayer) return;
+  const moving = s.armies.filter(a => a.path && a.path.length > 0 && s.provinces[a.provinceId]);
+  const sig = `${zoom.toFixed(2)}|` + moving.map(a =>
+    `${a.id}:${a.provinceId}>${a.path.join(',')}:${Math.floor((a.moveProgress || 0) * 10)}`
+  ).join('|');
+  if (mapCache.lastMarchSignature === sig) return;
+  mapCache.lastMarchSignature = sig;
+  marchLayer.innerHTML = '';
+  ckPerf.marchLayerRedraws += 1;
+
+  for (const army of moving) {
+    const p = s.provinces[army.provinceId];
+    const nextP = s.provinces[army.path[0]];
+    if (!p || !nextP) continue;
+    const pts = [[p.x, p.y], ...army.path.map(id => [s.provinces[id].x, s.provinces[id].y])];
+    const poly = document.createElementNS(SVG_NS, 'polyline');
+    poly.setAttribute('points', pts.map(pt => pt.join(',')).join(' '));
+    poly.setAttribute('class', 'march-line');
+    poly.setAttribute('stroke-width', (2.2 * scaleInv).toFixed(1));
+    if (army.realmId !== s.playerId) poly.setAttribute('stroke', '#e06055');
+    marchLayer.appendChild(poly);
+  }
+}
+
 function renderMapDynamic() {
   const s = engine.state;
   if (!s) return;
@@ -322,104 +413,152 @@ function renderMapDynamic() {
   const occLayer = document.getElementById('layer-occupations');
   const labelLayer = document.getElementById('layer-labels');
   const armyLayer = document.getElementById('layer-armies');
-  occLayer.innerHTML = '';
-  labelLayer.innerHTML = '';
+
+  const zoom = ui.cam.zoom;
+  const provList = Object.values(s.provinces);
+  const warTargets = new Set();
+  for (const w of s.wars) {
+    if (w.attackers.includes(s.playerId) || w.defenders.includes(s.playerId)) {
+      warTargets.add(w.warGoal);
+    }
+  }
+
+  // 1. Incremental province fills & classes (only touch DOM when changed)
+  const occParts = [];
+  const labelOwnerParts = [];
+  for (const p of provList) {
+    const path = provPathMap.get(p.id);
+    if (path) {
+      const fill = getProvinceFill(p);
+      if (mapCache.provFill.get(p.id) !== fill) {
+        path.setAttribute('fill', fill);
+        mapCache.provFill.set(p.id, fill);
+      }
+      let cls = 'prov-path';
+      if (p.owner === s.playerId) cls += ' player-own';
+      if (p.id === ui.selectedProvId) cls += ' selected';
+      if (warTargets.has(p.id)) cls += ' war-target';
+      if (mapCache.provCls.get(p.id) !== cls) {
+        path.setAttribute('class', cls);
+        mapCache.provCls.set(p.id, cls);
+      }
+    }
+    if (p.controller !== p.owner) {
+      occParts.push(`${p.id}:${p.controller}`);
+    }
+    labelOwnerParts.push(zoom >= 2.2 ? `${p.owner}.${p.dev}.${p.buildings?.length || 0}` : p.owner);
+  }
+
+  // 1b. Occupation overlay stripes (only rebuild when occupation state changes)
+  const occSig = occParts.join('|');
+  if (mapCache.occSig !== occSig) {
+    mapCache.occSig = occSig;
+    occLayer.innerHTML = '';
+    for (const p of provList) {
+      if (p.controller !== p.owner) {
+        const occ = document.createElementNS(SVG_NS, 'path');
+        occ.setAttribute('d', p.d);
+        occ.setAttribute('fill', 'url(#hatch-occupied)');
+        occ.setAttribute('stroke', s.realms[p.controller]?.color || '#c43a34');
+        occ.setAttribute('stroke-width', '1.4');
+        occ.style.pointerEvents = 'none';
+        occLayer.appendChild(occ);
+      }
+    }
+  }
+
+  // 2. Semantic LOD Labels (cached by zoom + ownership/dev signature)
+  const showProvinces = zoom >= 1.55;
+  const labelSig = `${zoom.toFixed(2)}|${s.playerId}|${labelOwnerParts.join(',')}`;
+  if (mapCache.labelSig !== labelSig) {
+    mapCache.labelSig = labelSig;
+    labelLayer.innerHTML = '';
+
+    if (!showProvinces) {
+      const realmCenters = {};
+      for (const p of provList) {
+        if (!realmCenters[p.owner]) realmCenters[p.owner] = { sx: 0, sy: 0, w: 0, count: 0 };
+        const weight = Math.max(20, p.area || 40);
+        realmCenters[p.owner].sx += p.x * weight;
+        realmCenters[p.owner].sy += p.y * weight;
+        realmCenters[p.owner].w += weight;
+        realmCenters[p.owner].count += 1;
+      }
+      for (const [rid, rc] of Object.entries(realmCenters)) {
+        const r = s.realms[rid];
+        if (!r) continue;
+        const cx = rc.sx / rc.w;
+        const cy = rc.sy / rc.w;
+        const baseSize = rc.count >= 4 ? 13 : (rc.count >= 2 ? 10.5 : 8.5);
+        const fontSize = Math.max(5.5, baseSize / Math.pow(zoom, 0.45));
+        const txt = document.createElementNS(SVG_NS, 'text');
+        txt.setAttribute('x', cx);
+        txt.setAttribute('y', cy);
+        txt.setAttribute('class', 'realm-label');
+        txt.setAttribute('font-size', fontSize.toFixed(1));
+        txt.textContent = r.name.replace(/王國|公國|共和國|蘇丹國|大公國|選侯國|帝國|侯國|埃米爾國|專制國|聯盟/g, '');
+        labelLayer.appendChild(txt);
+      }
+    }
+
+    for (const p of provList) {
+      const owner = s.realms[p.owner];
+      const isCap = owner && owner.capital === p.id;
+      if (showProvinces) {
+        const pTxt = document.createElementNS(SVG_NS, 'text');
+        pTxt.setAttribute('x', p.x);
+        pTxt.setAttribute('y', p.y + 4 / Math.sqrt(zoom));
+        pTxt.setAttribute('class', 'prov-label');
+        pTxt.setAttribute('font-size', (10.5 / Math.pow(zoom, 0.72)).toFixed(1));
+        pTxt.textContent = (isCap ? '★ ' : '') + p.name;
+        labelLayer.appendChild(pTxt);
+
+        if (zoom >= 2.2) {
+          const fort = document.createElementNS(SVG_NS, 'text');
+          fort.setAttribute('x', p.x);
+          fort.setAttribute('y', p.y + 13 / Math.pow(zoom, 0.72));
+          fort.setAttribute('class', 'prov-label');
+          fort.setAttribute('font-size', (8.2 / Math.pow(zoom, 0.72)).toFixed(1));
+          fort.setAttribute('fill', '#523416');
+          fort.textContent = `♜${engine.getFortLevel(p)} · 發展${p.dev}`;
+          labelLayer.appendChild(fort);
+        }
+      } else if (isCap && (p.owner === s.playerId || zoom >= 1.2)) {
+        if (p.owner === s.playerId) {
+          const halo = document.createElementNS(SVG_NS, 'circle');
+          halo.setAttribute('cx', p.x);
+          halo.setAttribute('cy', p.y - 7);
+          halo.setAttribute('r', 5.2 / Math.sqrt(zoom));
+          halo.setAttribute('class', 'player-capital-ring');
+          labelLayer.appendChild(halo);
+        }
+        const star = document.createElementNS(SVG_NS, 'circle');
+        star.setAttribute('cx', p.x);
+        star.setAttribute('cy', p.y - 7);
+        star.setAttribute('r', 2.4 / Math.sqrt(zoom));
+        star.setAttribute('fill', p.owner === s.playerId ? '#ffe168' : '#f4e6c2');
+        star.setAttribute('stroke', '#2a1d12');
+        star.setAttribute('stroke-width', 0.7);
+        star.style.pointerEvents = 'none';
+        labelLayer.appendChild(star);
+      }
+    }
+  }
+
+  // 3. Dedicated March Routes Layer (dirty-checked by lastMarchSignature)
+  const scaleInv = 1 / Math.pow(zoom, 0.58);
+  renderMarchLayer(s, zoom, scaleInv);
+
+  // 4. Sieges, Armies & Battles (skip rebuild when nothing moved/changed)
+  const siegeSig = provList.filter(p => p.siege).map(p => `${p.id}:${Math.round(p.siege.progress)}`).join(',');
+  const armyListSig = s.armies.map(a => `${a.id}:${a.provinceId}:${a.path?.[0] || ''}:${Math.round((a.moveProgress || 0) * 100)}:${a.levies + a.maaMen}:${Math.round(a.morale)}`).join(',');
+  const batSig = s.battles.map(b => b.provinceId).join(',');
+  const armySig = `${zoom.toFixed(2)}|${ui.selectedArmyId || ''}|${siegeSig}|${armyListSig}|${batSig}`;
+  if (mapCache.armySig === armySig) return;
+  mapCache.armySig = armySig;
   armyLayer.innerHTML = '';
 
-  const realmCenters = {};
-  const zoom = ui.cam.zoom;
-
-  // 1. Update province fills, selection borders, and occupation hatching
-  for (const p of Object.values(s.provinces)) {
-    const path = provPathMap.get(p.id);
-    if (!path) continue;
-    path.setAttribute('fill', getProvinceFill(p));
-    let cls = 'prov-path';
-    if (p.owner === s.playerId) cls += ' player-own';
-    if (p.id === ui.selectedProvId) cls += ' selected';
-    if (s.wars.some(w => w.warGoal === p.id && (w.attackers.includes(s.playerId) || w.defenders.includes(s.playerId)))) {
-      cls += ' war-target';
-    }
-    path.setAttribute('class', cls);
-
-    // Occupation overlay stripes
-    if (p.controller !== p.owner) {
-      const occ = document.createElementNS(SVG_NS, 'path');
-      occ.setAttribute('d', p.d);
-      occ.setAttribute('fill', 'url(#hatch-occupied)');
-      occ.setAttribute('stroke', s.realms[p.controller]?.color || '#c43a34');
-      occ.setAttribute('stroke-width', '1.4');
-      occ.style.pointerEvents = 'none';
-      occLayer.appendChild(occ);
-    }
-
-    // Accumulate weighted centroid for realm labels
-    if (!realmCenters[p.owner]) realmCenters[p.owner] = { sx: 0, sy: 0, w: 0, count: 0 };
-    const weight = Math.max(20, p.area || 40);
-    realmCenters[p.owner].sx += p.x * weight;
-    realmCenters[p.owner].sy += p.y * weight;
-    realmCenters[p.owner].w += weight;
-    realmCenters[p.owner].count += 1;
-  }
-
-  // 2. Semantic LOD Labels
-  // Show macro realm names when zoomed out; switch cleanly to individual province labels when zoomed in
-  const showProvinces = zoom >= 1.55;
-  if (!showProvinces) {
-    for (const [rid, rc] of Object.entries(realmCenters)) {
-      const r = s.realms[rid];
-      if (!r) continue;
-      const cx = rc.sx / rc.w;
-      const cy = rc.sy / rc.w;
-      const baseSize = rc.count >= 4 ? 13 : (rc.count >= 2 ? 10.5 : 8.5);
-      const fontSize = Math.max(5.5, baseSize / Math.pow(zoom, 0.45));
-      const txt = document.createElementNS(SVG_NS, 'text');
-      txt.setAttribute('x', cx);
-      txt.setAttribute('y', cy);
-      txt.setAttribute('class', 'realm-label');
-      txt.setAttribute('font-size', fontSize.toFixed(1));
-      txt.textContent = r.name.replace(/王國|公國|共和國|蘇丹國|大公國|選侯國|帝國|侯國|埃米爾國|專制國|聯盟/g, '');
-      labelLayer.appendChild(txt);
-    }
-  }
-
-  // Individual province labels + capitals + siege progress rings
-  for (const p of Object.values(s.provinces)) {
-    const owner = s.realms[p.owner];
-    const isCap = owner && owner.capital === p.id;
-    if (showProvinces) {
-      const pTxt = document.createElementNS(SVG_NS, 'text');
-      pTxt.setAttribute('x', p.x);
-      pTxt.setAttribute('y', p.y + 4 / Math.sqrt(zoom));
-      pTxt.setAttribute('class', 'prov-label');
-      pTxt.setAttribute('font-size', (10.5 / Math.pow(zoom, 0.72)).toFixed(1));
-      pTxt.textContent = (isCap ? '★ ' : '') + p.name;
-      labelLayer.appendChild(pTxt);
-
-      // Fort badge when zoomed closely
-      if (zoom >= 2.2) {
-        const fort = document.createElementNS(SVG_NS, 'text');
-        fort.setAttribute('x', p.x);
-        fort.setAttribute('y', p.y + 13 / Math.pow(zoom, 0.72));
-        fort.setAttribute('class', 'prov-label');
-        fort.setAttribute('font-size', (8.2 / Math.pow(zoom, 0.72)).toFixed(1));
-        fort.setAttribute('fill', '#523416');
-        fort.textContent = `♜${engine.getFortLevel(p)} · 發展${p.dev}`;
-        labelLayer.appendChild(fort);
-      }
-    } else if (isCap && (p.owner === s.playerId || zoom >= 1.2)) {
-      const star = document.createElementNS(SVG_NS, 'circle');
-      star.setAttribute('cx', p.x);
-      star.setAttribute('cy', p.y - 7);
-      star.setAttribute('r', 2.4 / Math.sqrt(zoom));
-      star.setAttribute('fill', p.owner === s.playerId ? '#ffe168' : '#f4e6c2');
-      star.setAttribute('stroke', '#2a1d12');
-      star.setAttribute('stroke-width', 0.7);
-      star.style.pointerEvents = 'none';
-      labelLayer.appendChild(star);
-    }
-
-    // Active Siege Ring
+  for (const p of provList) {
     if (p.siege) {
       const g = document.createElementNS(SVG_NS, 'g');
       g.style.pointerEvents = 'none';
@@ -441,8 +580,7 @@ function renderMapDynamic() {
     }
   }
 
-  // 3. Armies & Animated March Arrows
-  const scaleInv = 1 / Math.pow(zoom, 0.58);
+  // 5. Armies Tokens
   const provOffsetCount = {};
   for (const army of s.armies) {
     const p = s.provinces[army.provinceId];
@@ -455,15 +593,6 @@ function renderMapDynamic() {
     if (army.path && army.path.length > 0) {
       const nextP = s.provinces[army.path[0]];
       if (nextP) {
-        // Draw full march route
-        const pts = [[p.x, p.y], ...army.path.map(id => [s.provinces[id].x, s.provinces[id].y])];
-        const poly = document.createElementNS(SVG_NS, 'polyline');
-        poly.setAttribute('points', pts.map(pt => pt.join(',')).join(' '));
-        poly.setAttribute('class', 'march-line');
-        poly.setAttribute('stroke-width', (2.2 * scaleInv).toFixed(1));
-        if (army.realmId !== s.playerId) poly.setAttribute('stroke', '#e06055');
-        armyLayer.appendChild(poly);
-
         // Interpolate position along current segment
         ax = p.x + (nextP.x - p.x) * army.moveProgress;
         ay = p.y + (nextP.y - p.y) * army.moveProgress;
@@ -521,15 +650,24 @@ function renderMapDynamic() {
     armyLayer.appendChild(g);
   }
 
-  // 4. Active Battles Crossed Swords Indicator
+  // 4. Active Battles Crossed Swords Indicator (clickable for Battle Snapshot)
   for (const bat of s.battles) {
     const p = s.provinces[bat.provinceId];
     if (!p) continue;
     const badge = document.createElementNS(SVG_NS, 'text');
     badge.setAttribute('x', p.x); badge.setAttribute('y', p.y - 22 * scaleInv);
     badge.setAttribute('text-anchor', 'middle'); badge.setAttribute('font-size', (18 * scaleInv).toFixed(1));
-    badge.style.pointerEvents = 'none';
+    badge.setAttribute('class', 'battle-badge');
+    badge.setAttribute('data-battle-id', bat.id);
+    badge.style.cursor = 'pointer';
+    badge.style.pointerEvents = 'auto';
     badge.textContent = '⚔️';
+    badge.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playSfx('click');
+      ui.selectedBattleId = bat.id;
+      renderBattlePanel();
+    });
     armyLayer.appendChild(badge);
   }
 }
@@ -669,7 +807,7 @@ function setupMapInteractions() {
         engine.state.paused = !engine.state.paused;
         renderTopBar();
       }
-    } else if (e.key >= '1' && e.key <= '5') {
+    } else if (e.key >= '1' && e.key <= '3') {
       engine.state.speed = Number(e.key);
       engine.state.paused = false;
       renderTopBar();
@@ -679,6 +817,7 @@ function setupMapInteractions() {
       zoomCenter(1 / 1.22);
     } else if (e.key === 'Escape') {
       ui.selectedArmyId = null;
+      clearMarchPreview();
       updateArmyBanner();
       renderMapDynamic();
     } else if (k === 'w' || e.key === 'ArrowUp') { ui.cam.ty += 45; clampCamera(); applyCamera(); }
@@ -691,18 +830,131 @@ function setupMapInteractions() {
 function updateArmyBanner() {
   const banner = document.getElementById('army-banner');
   const vp = document.getElementById('map-viewport');
-  const army = engine.state?.armies.find(a => a.id === ui.selectedArmyId);
+  const btnMerge = document.getElementById('btn-merge-army');
+  const btnSplit = document.getElementById('btn-split-army');
+  const s = engine.state;
+  const army = s?.armies.find(a => a.id === ui.selectedArmyId);
   if (army) {
     banner.classList.add('show');
     vp.classList.add('army-order-mode');
     document.getElementById('army-banner-text').textContent =
       `⚔ 指揮「${army.name}」（${(army.levies + army.maaMen).toLocaleString()} 人）：點擊任意行省行軍，右鍵或 Esc 取消`;
+    const sameProvCount = s.armies.filter(a => a.realmId === army.realmId && !a.isRebel && a.provinceId === army.provinceId && !a.inBattle).length;
+    const totalMyArmies = s.armies.filter(a => a.realmId === army.realmId && !a.isRebel).length;
+    if (btnMerge) btnMerge.style.display = sameProvCount >= 2 ? 'inline-block' : 'none';
+    if (btnSplit) btnSplit.style.display = (!army.inBattle && totalMyArmies < 3 && (army.levies + army.maaMen) >= 400) ? 'inline-block' : 'none';
   } else {
     ui.selectedArmyId = null;
+    clearMarchPreview();
     banner.classList.remove('show');
     vp.classList.remove('army-order-mode');
+    if (btnMerge) btnMerge.style.display = 'none';
+    if (btnSplit) btnSplit.style.display = 'none';
   }
 }
+
+function renderBattlePanel() {
+  const panel = document.getElementById('battle-panel');
+  const body = document.getElementById('battle-panel-body');
+  const titleEl = document.getElementById('battle-panel-title');
+  if (!panel || !body) return;
+  if (!engine.state) {
+    panel.classList.remove('open', 'receipt');
+    return;
+  }
+
+  let snap = ui.selectedBattleId ? engine.getBattleSnapshot(ui.selectedBattleId) : null;
+  let isReceipt = false;
+
+  if (snap) {
+    ui.lastBattleSnap = snap;
+    ui.battleReceipt = null;
+  } else if (ui.selectedBattleId && ui.lastBattleSnap && ui.lastBattleSnap.id === ui.selectedBattleId) {
+    // Battle just ended: transition smoothly into outcome receipt instead of vanishing
+    ui.battleReceipt = ui.lastBattleSnap;
+    ui.selectedBattleId = null;
+    snap = ui.battleReceipt;
+    isReceipt = true;
+  } else if (ui.battleReceipt) {
+    snap = ui.battleReceipt;
+    isReceipt = true;
+  } else {
+    panel.classList.remove('open', 'receipt');
+    return;
+  }
+
+  const s = engine.state;
+  const renderSide = (side, label) => {
+    const leader = s.realms[side.leaderId];
+    const name = leader ? `${crestHTML(leader, 15)} ${leader.name}` : label;
+    const roleTag = side.isDefender ? '🛡 防守方' : '⚔ 進攻方';
+    const lost = Math.max(0, (side.startMen || side.men) - side.men);
+    return `
+      <div class="battle-side ${side.isDefender ? 'def' : ''}">
+        <div style="font-weight:700;font-size:12px;display:flex;align-items:center;gap:4px">${name}</div>
+        <div style="font-size:10.5px;color:var(--text-muted);margin:2px 0">${roleTag} · 統帥：${leader?.ruler || '—'}</div>
+        <div class="tabular" style="font-size:12px;margin-top:3px">兵力：<b>${side.men.toLocaleString()}</b> <span style="color:var(--text-muted);font-size:10.5px">/ ${side.startMen.toLocaleString()}</span></div>
+        <div class="tabular" style="font-size:10.5px;color:#ff9b90">傷亡：-${lost.toLocaleString()} 人 · 士氣 ${side.morale}%</div>
+        <div class="meter-bar" style="margin-top:3px"><div class="meter-fill ${side.morale > 40 ? 'good' : 'danger'}" style="width:${Math.max(0, Math.min(100, side.morale))}%"></div></div>
+      </div>
+    `;
+  };
+
+  let receiptBanner = '';
+  if (isReceipt) {
+    const playerInA = (snap.sideA.realmIds || []).includes(s.playerId);
+    const playerInB = (snap.sideB.realmIds || []).includes(s.playerId);
+    const aWon = snap.sideA.morale >= snap.sideB.morale && snap.sideA.men >= snap.sideB.men;
+    const playerWon = (playerInA && aWon) || (playerInB && !aWon);
+    const outcomeText = (playerInA || playerInB)
+      ? (playerWon ? '🏆 戰果回執：王師大勝！（威望與戰分提升）' : '💀 戰果回執：會戰敗北（士氣受挫）')
+      : '📜 戰果回執：會戰已結束';
+    receiptBanner = `<div class="battle-receipt-banner ${(playerInA || playerInB) && !playerWon ? 'defeat' : ''}">${outcomeText}</div>`;
+    if (titleEl) titleEl.textContent = `📜 ${snap.provinceName}戰果回執（歷時 ${snap.days} 日）`;
+  } else {
+    if (titleEl) titleEl.textContent = `⚔️ ${snap.provinceName}會戰（第 ${snap.days} 日）`;
+  }
+
+  const tags = [];
+  if (snap.terrainBonus?.pct) tags.push(`⛰ ${snap.terrainBonus.terrainName} 防守 +${snap.terrainBonus.pct}%`);
+  else tags.push(`⛰ ${snap.terrainBonus?.terrainName || '平原'}`);
+  if (snap.seaCrossing?.sideA || snap.seaCrossing?.sideB) tags.push(`🌊 渡海登陸懲罰 -${snap.seaCrossing.penaltyPct}%`);
+  if (snap.counterSummary?.sideA) tags.push(`A克制：${snap.counterSummary.sideA}`);
+  if (snap.counterSummary?.sideB) tags.push(`B克制：${snap.counterSummary.sideB}`);
+  body.innerHTML = `
+    ${receiptBanner}
+    <div class="battle-sides">
+      ${renderSide(snap.sideA, '交戰方 A')}
+      ${renderSide(snap.sideB, '交戰方 B')}
+    </div>
+    <div class="battle-meta">${tags.map(t => `<span class="battle-tag">${t}</span>`).join('')}</div>
+  `;
+  panel.classList.toggle('receipt', isReceipt);
+  panel.classList.add('open');
+}
+
+window.__ckBattleReceipt = {
+  showMockReceipt(provName = '巴黎') {
+    ui.selectedBattleId = null;
+    ui.battleReceipt = {
+      id: 'mock_receipt',
+      provinceName: provName,
+      days: 12,
+      sideA: { realmIds: [engine.state?.playerId || 'FRA'], leaderId: engine.state?.playerId || 'FRA', men: 3200, startMen: 4000, morale: 78, power: 420, isDefender: false },
+      sideB: { realmIds: ['ENG'], leaderId: 'ENG', men: 1100, startMen: 3500, morale: 12, power: 180, isDefender: true },
+      terrainBonus: { side: 'B', pct: 15, terrainName: '丘陵' },
+      seaCrossing: { sideA: false, sideB: false, penaltyPct: 15 },
+      counterSummary: { sideA: '騎士克弓手', sideB: '' },
+    };
+    renderBattlePanel();
+  },
+  isOpen() {
+    return document.getElementById('battle-panel')?.classList.contains('open') || false;
+  },
+  isReceipt() {
+    return document.getElementById('battle-panel')?.classList.contains('receipt') || false;
+  },
+};
 
 function onProvinceClick(provId) {
   playSfx('click');
@@ -710,6 +962,7 @@ function onProvinceClick(provId) {
   if (ui.selectedArmyId) {
     const res = engine.orderArmyMove(ui.selectedArmyId, provId);
     if (res.ok) {
+      clearMarchPreview();
       toast(`王師奉命開拔前往「${engine.state.provinces[provId].name}」！`);
       if (engine.state.paused) engine.state.paused = false;
       renderAll();
@@ -723,7 +976,59 @@ function onProvinceClick(provId) {
   renderRightInspector();
 }
 
-// ================= TOOLTIP =================
+// ================= TOOLTIP & MARCH PREVIEW (rAF-THROTTLED) =================
+
+let tooltipRafId = 0;
+let tooltipPendingPos = null;
+const hoverPreviewCache = {
+  provId: null,
+  armyId: null,
+  preview: null,
+};
+
+function clearMarchPreview() {
+  hoverPreviewCache.provId = null;
+  hoverPreviewCache.armyId = null;
+  hoverPreviewCache.preview = null;
+  const layer = document.getElementById('layer-march-preview');
+  if (layer) layer.innerHTML = '';
+}
+
+function getOrUpdateMarchPreview(provId) {
+  if (!ui.selectedArmyId || !engine.state) {
+    if (hoverPreviewCache.provId !== null || hoverPreviewCache.armyId !== null) {
+      clearMarchPreview();
+    }
+    return null;
+  }
+  if (hoverPreviewCache.provId === provId && hoverPreviewCache.armyId === ui.selectedArmyId) {
+    return hoverPreviewCache.preview;
+  }
+  hoverPreviewCache.provId = provId;
+  hoverPreviewCache.armyId = ui.selectedArmyId;
+  const mp = engine.getMarchPreview(ui.selectedArmyId, provId);
+  ckPerf.previewCalcCount += 1;
+  hoverPreviewCache.preview = mp;
+
+  const layer = document.getElementById('layer-march-preview');
+  if (layer) {
+    layer.innerHTML = '';
+    ckPerf.previewRedraws += 1;
+    if (mp && mp.ok && mp.path && mp.path.length >= 2) {
+      const s = engine.state;
+      const scaleInv = 1 / Math.pow(ui.cam.zoom, 0.58);
+      const pts = mp.path.map(id => s.provinces[id]).filter(Boolean).map(p => `${p.x},${p.y}`);
+      if (pts.length >= 2) {
+        const poly = document.createElementNS(SVG_NS, 'polyline');
+        poly.setAttribute('points', pts.join(' '));
+        poly.setAttribute('class', 'march-preview-line');
+        poly.setAttribute('stroke-width', (2.1 * scaleInv).toFixed(1));
+        layer.appendChild(poly);
+      }
+    }
+  }
+  return mp;
+}
 
 function showTooltip(e, html) {
   const tt = document.getElementById('map-tooltip');
@@ -732,12 +1037,34 @@ function showTooltip(e, html) {
   moveTooltip(e);
 }
 function moveTooltip(e) {
-  const tt = document.getElementById('map-tooltip');
-  tt.style.left = Math.min(window.innerWidth - 255, e.clientX + 14) + 'px';
-  tt.style.top = Math.min(window.innerHeight - 110, e.clientY + 14) + 'px';
+  tooltipPendingPos = { x: e.clientX, y: e.clientY };
+  if (tooltipRafId) return;
+  tooltipRafId = requestAnimationFrame(() => {
+    tooltipRafId = 0;
+    if (!tooltipPendingPos) return;
+    const tt = document.getElementById('map-tooltip');
+    const w = tt.offsetWidth || 240;
+    const h = tt.offsetHeight || 110;
+    const pad = 12;
+    const offset = 18;
+    let left = tooltipPendingPos.x + offset;
+    let top = tooltipPendingPos.y + offset;
+    if (left + w + pad > window.innerWidth) left = tooltipPendingPos.x - w - offset;
+    if (top + h + pad > window.innerHeight) top = tooltipPendingPos.y - h - offset;
+    left = Math.max(pad, Math.min(window.innerWidth - w - pad, left));
+    top = Math.max(pad, Math.min(window.innerHeight - h - pad, top));
+    tt.style.left = left + 'px';
+    tt.style.top = top + 'px';
+  });
 }
 function hideTooltip() {
+  tooltipPendingPos = null;
+  if (tooltipRafId) {
+    cancelAnimationFrame(tooltipRafId);
+    tooltipRafId = 0;
+  }
   document.getElementById('map-tooltip').style.display = 'none';
+  clearMarchPreview();
 }
 function showProvinceTooltip(e, provId) {
   const p = engine.state.provinces[provId];
@@ -746,12 +1073,28 @@ function showProvinceTooltip(e, provId) {
   const rel = RELIGIONS[r?.religion];
   const occNote = p.controller !== p.owner
     ? `<div style="color:#ff8f88">🔥 由 ${engine.state.realms[p.controller]?.name} 佔領中</div>` : '';
-  const hint = ui.selectedArmyId ? `<div style="color:#ffe27a;margin-top:3px">👉 點擊下達行軍命令</div>` : '';
+  let marchHTML = '';
+  if (ui.selectedArmyId) {
+    const mp = getOrUpdateMarchPreview(provId);
+    if (mp && mp.ok) {
+      const destTer = TERRAIN_INFO[mp.destTerrain] || ter;
+      const flags = [];
+      if (mp.crossesSea) flags.push('🌊 需跨海航行');
+      if (destTer?.defBonus) flags.push(`⛰ ${destTer.name}防守 +${Math.round(destTer.defBonus * 100)}%`);
+      if (mp.attritionRisk) flags.push('⚠ 超出補給上限（損耗風險）');
+      marchHTML = `<div class="march-preview-box">
+        <div>👉 點擊行軍：預計 <b>${mp.days} 天</b> 抵達（${mp.path.length - 1} 站）</div>
+        ${flags.length ? `<div style="color:#ffb8a8">${flags.join(' · ')}</div>` : ''}
+      </div>`;
+    } else if (mp) {
+      marchHTML = `<div class="march-preview-box" style="color:#ff9b90">⛔ ${mp.reason}</div>`;
+    }
+  }
   showTooltip(e, `
     <div style="font-weight:700;color:var(--brass-bright)">${p.name} <span style="font-weight:400;color:#b5a284">${p.nameEn}</span></div>
     <div>所屬：<b>${r?.name}</b>（${r?.dynasty.split(' ')[0]}）</div>
     <div style="color:#c8baa0;font-size:11px;margin-top:2px">${rel?.icon} ${rel?.name} · ${ter?.name} · 發展 ${p.dev} · 堡壘 ${engine.getFortLevel(p)}</div>
-    ${occNote}${hint}
+    ${occNote}${marchHTML}
   `);
 }
 
@@ -827,8 +1170,107 @@ function renderAll() {
   renderRightInspector();
   renderMapDynamic();
   updateArmyBanner();
+  renderBattlePanel();
+  renderEconomyPopover();
   renderEventModal();
+  renderChainEventModal();
   renderAlertsAndLegend();
+}
+
+function renderChainEventModal() {
+  const bd = document.getElementById('event-modal');
+  if (!bd || !engine.state) return;
+  const ev = eventEngine.activeEvent;
+  if (!ev) {
+    if (bd.classList.contains('open')) {
+      bd.classList.remove('open');
+      if (ui.preEventPaused !== null) {
+        engine.state.paused = ui.preEventPaused;
+        ui.preEventPaused = null;
+        renderTopBar();
+      }
+    }
+    return;
+  }
+
+  if (!bd.classList.contains('open')) {
+    ui.preEventPaused = Boolean(engine.state.paused);
+    engine.state.paused = true;
+    renderTopBar();
+  }
+  bd.classList.add('open');
+
+  const themeBar = document.getElementById('ce-theme-bar');
+  if (themeBar) {
+    themeBar.className = `ce-theme-bar ${ev.theme || 'court'}`;
+    themeBar.textContent = ev.theme === 'intrigue' ? `🗡 宮廷陰謀 · 第 ${ev.act} 幕` : `👑 御前朝議 · 第 ${ev.act} 幕`;
+  }
+  const titleEl = document.getElementById('ce-title');
+  if (titleEl) titleEl.textContent = ev.title;
+  const bodyEl = document.getElementById('ce-body');
+  if (bodyEl) bodyEl.textContent = ev.body;
+
+  const actorsEl = document.getElementById('ce-actors');
+  if (actorsEl) {
+    const list = [ev.portraitActor, ev.secondaryActor].filter(Boolean);
+    actorsEl.innerHTML = list.map(a =>
+      `<span class="ce-actor-pill"><span>👤</span><b>${a.title}</b>：${a.name}</span>`
+    ).join('');
+  }
+
+  const badgeLabels = {
+    gold: '💰 財政',
+    hook_weak: '🗝 弱把柄',
+    hook_strong: '🗝 強把柄',
+    flag_special: '✨ 專屬線索',
+    risk: '⚠ 風險',
+    default: '📜 決策',
+  };
+  const optBox = document.getElementById('ce-options');
+  if (optBox) {
+    optBox.innerHTML = ev.options.map(o => `
+      <button class="ce-opt-btn badge-${o.badge}" data-ce-opt="${o.id}" title="${o.tooltip || ''}" ${o.unlocked ? '' : 'disabled'}>
+        <div class="ce-opt-hdr"><span>${o.label}</span><span style="font-size:11px">${badgeLabels[o.badge] || ''}</span></div>
+        ${o.flavorText ? `<div class="ce-opt-flavor">${o.flavorText}</div>` : ''}
+        ${!o.unlocked && o.lockedHint ? `<div class="ce-opt-lock">🔒 ${o.lockedHint}</div>` : ''}
+      </button>
+    `).join('');
+    optBox.querySelectorAll('[data-ce-opt]').forEach(btn => {
+      btn.onclick = () => {
+        const res = eventEngine.chooseOption(btn.dataset.ceOpt);
+        if (!res.ok) toast(res.msg, true);
+        else { playSfx('coin'); renderAll(); }
+      };
+    });
+  }
+}
+eventEngine.onChange(() => { if (ui.screen === 'game') renderChainEventModal(); });
+
+function renderEconomyPopover() {
+  const pop = document.getElementById('eco-popover');
+  const pill = document.getElementById('res-gold-pill');
+  if (!pop || !engine.state) return;
+  const open = ui.ecoPopoverPinned || ui.ecoPopoverHover;
+  pop.classList.toggle('open', open);
+  if (pill) pill.classList.toggle('active', ui.ecoPopoverPinned);
+  if (!open) return;
+  if (pill) {
+    const rect = pill.getBoundingClientRect();
+    pop.style.left = Math.min(window.innerWidth - 300, Math.max(10, rect.left)) + 'px';
+  }
+  const r = engine.state.realms[engine.state.playerId];
+  if (!r) return;
+  const bd = engine.getEconomyBreakdown(r.id);
+  const fmt = (n) => `${n >= 0 ? '+' : ''}${n.toFixed(1)}`;
+  pop.innerHTML = `
+    <div class="eco-pop-title"><span>📜 國庫月度收支明細</span><span>${ui.ecoPopoverPinned ? '📌 已釘選' : '點擊釘選'}</span></div>
+    <div class="eco-row"><span>總稅收收入</span><span class="eco-pos tabular">+${bd.tax.toFixed(1)}</span></div>
+    <div class="eco-row sub"><span>行省與王室基礎稅</span><span class="tabular">${bd.baseTax.toFixed(1)}</span></div>
+    ${(bd.taxModifiers || []).map(m => `<div class="eco-row sub"><span>${m.label}</span><span class="${m.pct >= 0 ? 'eco-pos' : 'eco-neg'} tabular">${m.pct >= 0 ? '+' : ''}${m.pct}%</span></div>`).join('')}
+    <div class="eco-row" style="margin-top:5px"><span>常備軍維護費</span><span class="eco-neg tabular">-${bd.maaUpkeep.toFixed(1)}</span></div>
+    <div class="eco-row"><span>出征部隊維持費</span><span class="eco-neg tabular">-${bd.armyUpkeep.toFixed(1)}</span></div>
+    <div class="eco-row total"><span>每月淨結餘</span><span class="${bd.net >= 0 ? 'eco-pos' : 'eco-neg'} tabular">${fmt(bd.net)} 金/月</span></div>
+  `;
 }
 
 function renderTopBar() {
@@ -838,6 +1280,10 @@ function renderTopBar() {
   const eco = engine.getMonthlyEconomy(r.id);
   const mil = engine.getTotalMilitaryStrength(r.id);
   const facPow = engine.getFactionPowerPct(r.id);
+  const atWar = (s.wars || []).some(w => w.attackers.includes(r.id) || w.defenders.includes(r.id));
+  audioDirector.setContext(r.id, atWar ? 'war' : 'peace');
+  const vpEl = document.getElementById('map-viewport');
+  if (vpEl) vpEl.classList.toggle('at-war', atWar);
 
   document.getElementById('hud-portrait-img').src = portraitSrc(r.portrait);
   document.getElementById('hud-realm-name').innerHTML = `${crestHTML(r, 18)} ${r.name}`;
@@ -846,7 +1292,7 @@ function renderTopBar() {
   const deltaCls = eco.net >= 0 ? 'res-delta' : 'res-delta neg';
   const deltaStr = `${eco.net >= 0 ? '+' : ''}${eco.net.toFixed(1)}`;
   document.getElementById('top-resources').innerHTML = `
-    <div class="res-pill" title="國庫金幣與月淨收支">
+    <div id="res-gold-pill" class="res-pill clickable ${ui.ecoPopoverPinned ? 'active' : ''}" title="懸停或點擊檢視國庫月度收支明細">
       <span>💰</span><span class="res-val tabular">${Math.floor(r.gold)}</span>
       <span class="${deltaCls} tabular">(${deltaStr})</span>
     </div>
@@ -867,12 +1313,72 @@ function renderTopBar() {
     </div>
     ${facPow >= 65 ? `<div class="res-pill warn" title="封臣派系威脅度"><span>⚠派系</span><span class="res-val tabular">${facPow}%</span></div>` : ''}
   `;
+  const goldPill = document.getElementById('res-gold-pill');
+  if (goldPill) {
+    goldPill.onmouseenter = () => { ui.ecoPopoverHover = true; renderEconomyPopover(); };
+    goldPill.onmouseleave = () => { ui.ecoPopoverHover = false; renderEconomyPopover(); };
+    goldPill.onclick = (e) => {
+      e.stopPropagation();
+      playSfx('click');
+      ui.ecoPopoverPinned = !ui.ecoPopoverPinned;
+      renderEconomyPopover();
+    };
+  }
 
   document.getElementById('hud-date').textContent = formatDate(s.date) + (s.paused ? ' ⏸' : '');
   document.getElementById('btn-pause').textContent = s.paused ? '▶' : '⏸';
   document.getElementById('btn-pause').classList.toggle('active', s.paused);
   document.querySelectorAll('.speed-num').forEach(btn => {
     btn.classList.toggle('active', !s.paused && Number(btn.dataset.spd) === s.speed);
+  });
+}
+
+const COUNCIL_DEFS = [
+  { key: 'chancellor', title: '🕊 外交大臣', tasks: [['relations','改善外交'],['ae','消減侵略警戒'],['vassals','安撫國內封臣']] },
+  { key: 'marshal',    title: '⚔ 王國元帥', tasks: [['levies','擴編徵召兵'],['discipline','強化常備戰力'],['control','壓制封臣派系']] },
+  { key: 'steward',    title: '💰 財政總管', tasks: [['tax','加強徵稅 (+16%)'],['dev','開發首都發展'],['build','降低建設成本']] },
+  { key: 'spymaster',  title: '🗡 間諜總管', tasks: [['scheme','加速暗殺與宣稱'],['disrupt','反制外敵陰謀']] },
+];
+
+function councilCardHTML(r) {
+  return `
+      <div class="p-card">
+        <div class="p-card-title"><span>內閣顧問任務</span><span style="font-size:11px;color:var(--text-muted)">即時生效</span></div>
+        ${COUNCIL_DEFS.map(c => `
+          <div style="margin-bottom:7px">
+            <div style="font-size:12px;font-weight:600">${c.title}</div>
+            <div class="council-opts">
+              ${c.tasks.map(([tk, lbl]) => `
+                <button class="chip-btn ${r.council[c.key] === tk ? 'active' : ''}" data-c="${c.key}" data-t="${tk}">${lbl}</button>
+              `).join('')}
+            </div>
+          </div>
+        `).join('')}
+      </div>`;
+}
+
+function bindCouncilButtons(body, r) {
+  body.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
+    const res = engine.setCouncilTask(r.id, b.dataset.c, b.dataset.t);
+    if (!res.ok) toast(res.msg, true);
+    else { playSfx('click'); renderAll(); }
+  });
+}
+
+function bindHookButtons(body, r) {
+  body.querySelectorAll('[data-hook-target]').forEach(b => b.onclick = () => {
+    const res = engine.useHook(r.id, b.dataset.hookTarget, b.dataset.hookAction);
+    if (!res.ok) toast(res.msg, true);
+    else {
+      playSfx('coin');
+      const msg = res.msg || (b.dataset.hookAction === 'extort_gold'
+        ? `憑把柄勒索獲得 +${res.data?.goldGain || 60} 金幣！`
+        : b.dataset.hookAction === 'boost_scheme'
+          ? `已動用把柄加速計謀（成功率 ${res.data?.chance || ''}%）！`
+          : '已成功動用把柄！');
+      toast(msg);
+      renderAll();
+    }
   });
 }
 
@@ -953,6 +1459,18 @@ function renderLeftDock() {
 
       ${lifestyleCardHTML(r)}
       ${hreCardHTML(r)}
+      <div class="p-card">
+        <div class="p-card-title"><span>🏛 政體專屬國策</span><span style="font-size:11px;color:var(--text-muted)">${GOV_TYPES[r.gov]?.name || r.gov}</span></div>
+        <div style="display:flex;flex-direction:column;gap:5px">
+          ${engine.getGovUniqueActions(r.id).map(act => `
+            <button class="btn-brass btn-sm" data-gov-act="${act.id}" title="${act.desc}" ${act.cd > 0 ? 'disabled' : ''}>
+              ${act.label}${act.cd > 0 ? `（冷卻 ${act.cd} 天）` : ''}
+            </button>
+            <div style="font-size:10.5px;color:var(--text-muted)">${act.desc}</div>
+          `).join('')}
+        </div>
+      </div>
+      ${councilCardHTML(r)}
 
       <div class="p-card">
         <div class="p-card-title"><span>王室決議</span><span>月收 +${eco.tax} / 支 -${eco.expense}</span></div>
@@ -975,6 +1493,11 @@ function renderLeftDock() {
       const res = engine.papalOrFaithAction(r.id, b.dataset.dec);
       if (!res.ok) toast(res.msg, true); else { playSfx('coin'); toast('已執行王室決議！'); renderAll(); }
     });
+    body.querySelectorAll('[data-gov-act]').forEach(b => b.onclick = () => {
+      const res = engine.performGovAction(r.id, b.dataset.govAct);
+      if (!res.ok) toast(res.msg, true); else { playSfx('horn'); toast(res.msg); renderAll(); }
+    });
+    bindCouncilButtons(body, r);
   } else if (ui.leftTab === 'military') {
     const maxL = engine.getMaxLevies(r.id);
     const myArmies = s.armies.filter(a => a.realmId === r.id);
@@ -988,15 +1511,22 @@ function renderLeftDock() {
             : `<button class="btn-brass" style="flex:1" id="btn-select-army">🎯 指揮出征部隊</button>
                <button class="btn-danger" id="btn-disband-army">解散省費</button>`}
         </div>
-        ${myArmies.map(a => `
+        ${myArmies.map(a => {
+          const sameProv = myArmies.filter(x => x.provinceId === a.provinceId && !x.inBattle).length;
+          const canSplit = !a.inBattle && myArmies.length < 3 && (a.levies + a.maaMen) >= 400;
+          return `
           <div class="list-row" style="margin-top:8px">
-            <div>
+            <div style="min-width:0;flex:1">
               <div class="row-title">${a.name}（${(a.levies + a.maaMen).toLocaleString()} 人）</div>
               <div class="row-sub">駐地：${s.provinces[a.provinceId]?.name} · 士氣 ${Math.round(a.morale)}% ${a.inBattle ? '· ⚔激戰中' : ''}</div>
             </div>
-            <button class="btn-brass btn-sm" data-focus-army="${a.id}">定位</button>
-          </div>
-        `).join('')}
+            <div style="display:flex;gap:4px;flex-shrink:0">
+              ${sameProv >= 2 ? `<button class="btn-brass btn-sm" data-merge-prov="${a.provinceId}" title="合併同省己方軍隊">合併</button>` : ''}
+              ${canSplit ? `<button class="btn-brass btn-sm" data-split-army="${a.id}" title="將此軍團一分為二">分兵</button>` : ''}
+              <button class="btn-brass btn-sm" data-focus-army="${a.id}">定位</button>
+            </div>
+          </div>`;
+        }).join('')}
       </div>
 
       <div class="p-card">
@@ -1044,18 +1574,23 @@ function renderLeftDock() {
       const a = myArmies.find(x => x.id === b.dataset.focusArmy);
       if (a) { ui.selectedArmyId = a.id; focusOnProvince(a.provinceId, 2.2); renderAll(); }
     });
+    body.querySelectorAll('[data-split-army]').forEach(b => b.onclick = () => {
+      const res = engine.splitArmy(b.dataset.splitArmy);
+      if (!res.ok) toast(res.msg, true);
+      else { playSfx('horn'); toast('部隊已一分為二！'); renderAll(); }
+    });
+    body.querySelectorAll('[data-merge-prov]').forEach(b => b.onclick = () => {
+      const res = engine.mergeArmies(r.id, b.dataset.mergeProv);
+      if (!res.ok) toast(res.msg, true);
+      else { playSfx('horn'); ui.selectedArmyId = res.army.id; toast('同省軍隊已合併為單一主力！'); renderAll(); }
+    });
     body.querySelectorAll('[data-maa]').forEach(b => b.onclick = () => {
       const res = engine.recruitMaa(r.id, b.dataset.maa);
       if (!res.ok) toast(res.msg, true); else { playSfx('coin'); renderAll(); }
     });
   } else if (ui.leftTab === 'vassals') {
     const facPow = engine.getFactionPowerPct(r.id);
-    const councilDefs = [
-      { key: 'chancellor', title: '🕊 外交大臣', tasks: [['relations','改善外交'],['ae','消減侵略警戒'],['vassals','安撫國內封臣']] },
-      { key: 'marshal',    title: '⚔ 王國元帥', tasks: [['levies','擴編徵召兵'],['discipline','強化常備戰力'],['control','壓制封臣派系']] },
-      { key: 'steward',    title: '💰 財政總管', tasks: [['tax','加強徵稅 (+16%)'],['dev','開發首都發展'],['build','降低建設成本']] },
-      { key: 'spymaster',  title: '🗡 間諜總管', tasks: [['scheme','加速暗殺與宣稱'],['disrupt','反制外敵陰謀']] },
-    ];
+    const hooksByTarget = new Map((r.hooks || []).map(h => [h.targetId, h]));
     body.innerHTML = `
       <div class="p-card">
         <div class="p-card-title"><span>封臣派系威脅</span><span class="tabular" style="color:${facPow>=80?'#ff8078':'var(--brass-bright)'}">${facPow}% / 80% 警戒線</span></div>
@@ -1065,45 +1600,65 @@ function renderLeftDock() {
         </div>
       </div>
 
-      <div class="p-card">
-        <div class="p-card-title"><span>內閣大臣指派</span></div>
-        ${councilDefs.map(c => `
-          <div style="margin-bottom:8px">
-            <div style="font-size:12px;font-weight:600">${c.title}</div>
-            <div class="council-opts">
-              ${c.tasks.map(([tk, lbl]) => `
-                <button class="chip-btn ${r.council[c.key] === tk ? 'active' : ''}" data-c="${c.key}" data-t="${tk}">${lbl}</button>
-              `).join('')}
-            </div>
-          </div>
-        `).join('')}
-      </div>
+      ${councilCardHTML(r)}
 
       <div class="p-card">
         <div class="p-card-title"><span>國內主要封臣</span><span>共 ${r.vassals.length} 位</span></div>
-        ${r.vassals.map(v => `
+        ${r.vassals.map(v => {
+          const hk = hooksByTarget.get(v.id);
+          const cd = hk?.cooldownDays || 0;
+          const isStr = hk?.type === 'strong';
+          return `
           <div class="list-row">
             <div>
-              <div class="row-title">${v.title}・${v.name}</div>
+              <div class="row-title">${v.title}・${v.name} ${hk ? `<span class="hook-badge ${isStr ? 'strong' : ''}" title="${isStr ? '強把柄：使用後轉弱或進入冷卻，效果更強' : '弱把柄：一次性使用，用後即消耗'}">🗝 ${isStr ? '強把柄（冷卻制）' : '弱把柄（用後消耗）'}</span>` : ''}</div>
               <div class="row-sub">權重 ${Math.round(v.powerShare*100)}% · 好感 <b style="color:${v.opinion>=15?'#79cf91':(v.opinion<0?'#ff8078':'#e8c67a')}">${Math.round(v.opinion)}</b></div>
               <div class="row-sub" style="margin-top:3px">封建契約 · 稅率 ${['low','normal','high'].map(l=>`<button class="chip-btn ${(v.taxLevel||'normal')===l?'active':''}" data-ck="contract" data-v="${v.id}" data-tax="${l}" data-levy="${v.levyLevel||'normal'}">${CK_LV[l]}</button>`).join('')} 徵兵 ${['low','normal','high'].map(l=>`<button class="chip-btn ${(v.levyLevel||'normal')===l?'active':''}" data-ck="contract" data-v="${v.id}" data-tax="${v.taxLevel||'normal'}" data-levy="${l}">${CK_LV[l]}</button>`).join('')}</div>
+              ${hk ? `<div class="hook-meta-note">${cd > 0 ? `⏳ 冷卻中：剩餘 ${cd} 天` : (isStr ? '後果預告：獲得 +90 金或強制雙重契約（無好感懲罰）' : '後果預告：獲得 +60 金或強制重稅契約（用後消耗）')}</div>
+              <div style="display:flex;gap:4px;margin-top:4px">
+                <button class="btn-brass btn-sm" data-hook-target="${v.id}" data-hook-action="extort_gold" title="立即獲得 ${isStr ? 90 : 60} 金幣並寫入宮廷史冊" ${cd > 0 ? 'disabled' : ''}>🗝 勒索 ${isStr ? 90 : 60}金</button>
+                <button class="btn-brass btn-sm" data-hook-target="${v.id}" data-hook-action="force_contract" title="強制提高封臣義務且無好感懲罰" ${cd > 0 ? 'disabled' : ''}>🗝 強制提高契約</button>
+              </div>` : ''}
             </div>
             <button class="btn-brass btn-sm" data-gift-v="${v.id}">賞賜 45金</button>
-          </div>
-        `).join('')}
+          </div>`;
+        }).join('')}
       </div>
     `;
-    body.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
-      playSfx('click');
-      r.council[b.dataset.c] = b.dataset.t;
-      renderAll();
-    });
+    bindCouncilButtons(body, r);
+    bindHookButtons(body, r);
     body.querySelectorAll('[data-gift-v]').forEach(b => b.onclick = () => {
       const res = engine.sendGift(r.id, b.dataset.giftV, true);
       if (!res.ok) toast(res.msg, true); else { playSfx('coin'); renderAll(); }
     });
   } else if (ui.leftTab === 'intrigue') {
+    const hooks = r.hooks || [];
     body.innerHTML = `
+      <div class="p-card">
+        <div class="p-card-title"><span>掌握的把柄 (Hooks)</span><span>${hooks.length}</span></div>
+        ${hooks.length === 0
+          ? `<div style="font-size:12px;color:var(--text-muted)">目前尚未掌握任何角色把柄。透過宮廷事件或間諜網可取得封臣或外國君主的把柄（弱把柄用後消耗；強把柄具高收益與冷卻／轉弱機制）。</div>`
+          : hooks.map(hk => {
+            const isStr = hk.type === 'strong';
+            const cd = hk.cooldownDays || 0;
+            return `
+            <div class="list-row" style="flex-direction:column;align-items:stretch;gap:5px">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span class="row-title">${hk.targetName}</span>
+                <span class="hook-badge ${isStr ? 'strong' : ''}">🗝 ${isStr ? '強把柄（冷卻制）' : '弱把柄（用後消耗）'}</span>
+              </div>
+              <div class="hook-meta-note">${cd > 0 ? `⏳ 冷卻中：剩餘 ${cd} 天` : (isStr ? '預告：+90金 / 雙重重義務 / 結盟+55好感 / 計謀+30%' : '預告：+60金 / 重稅契約 / 結盟+35好感 / 計謀+20%')}</div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap">
+                <button class="btn-brass btn-sm" data-hook-target="${hk.targetId}" data-hook-action="extort_gold" title="獲得 ${isStr ? 90 : 60} 金幣" ${cd > 0 ? 'disabled' : ''}>勒索 ${isStr ? 90 : 60}金</button>
+                ${hk.targetIsVassal
+                  ? `<button class="btn-brass btn-sm" data-hook-target="${hk.targetId}" data-hook-action="force_contract" title="強制提高契約且無好感懲罰" ${cd > 0 ? 'disabled' : ''}>強制契約</button>`
+                  : `<button class="btn-brass btn-sm" data-hook-target="${hk.targetId}" data-hook-action="force_alliance" title="好感 +${isStr ? 55 : 35} 並促成聯姻同盟" ${cd > 0 ? 'disabled' : ''}>迫使結盟</button>`}
+                <button class="btn-brass btn-sm" data-hook-target="${hk.targetId}" data-hook-action="boost_scheme" title="計謀成功率 +${isStr ? 30 : 20}%、進度 +25%" ${cd > 0 ? 'disabled' : ''}>加速計謀</button>
+              </div>
+            </div>`;
+          }).join('')}
+      </div>
+
       <div class="p-card">
         <div class="p-card-title"><span>進行中的宮廷陰謀</span><span>${r.schemes.length} / 2</span></div>
         ${r.schemes.length === 0
@@ -1159,6 +1714,7 @@ function renderLeftDock() {
       focusOnProvince(b.dataset.goProv, 2.2);
       renderAll();
     });
+    bindHookButtons(body, r);
   } else if (ui.leftTab === 'wars') {
     const myWars = engine.getRealmWars(r.id);
     body.innerHTML = `
@@ -1593,9 +2149,36 @@ function openSaveModal(canSave = true) {
 
 // ================= SIMULATION LOOP & BOOTSTRAP =================
 
-const SPEED_MS = { 1: 920, 2: 480, 3: 240, 4: 115, 5: 55 };
+const SPEED_MS = { 1: 920, 2: 480, 3: 240 };
 let lastFrame = performance.now();
 let accum = 0;
+
+function renderPanelsPreserveScroll() {
+  const dockBody = document.getElementById('dock-body');
+  const inspBody = document.getElementById('insp-body');
+  const dockScroll = dockBody ? dockBody.scrollTop : 0;
+  const inspScroll = inspBody ? inspBody.scrollTop : 0;
+  renderLeftDock();
+  renderRightInspector();
+  if (dockBody) dockBody.scrollTop = dockScroll;
+  if (inspBody) inspBody.scrollTop = inspScroll;
+}
+
+function renderTick(now) {
+  renderTopBar();
+  renderMapDynamic();
+  renderBattlePanel();
+  renderEconomyPopover();
+  renderEventModal();
+  if (ui.pointerDownInPanel) {
+    ui.deferredPanelRender = true;
+    return;
+  }
+  if (now - ui.lastAutoPanelRender >= 450) {
+    ui.lastAutoPanelRender = now;
+    renderPanelsPreserveScroll();
+  }
+}
 
 function gameLoop(now) {
   const dt = Math.min(200, now - lastFrame);
@@ -1608,17 +2191,127 @@ function gameLoop(now) {
     while (accum >= step && guard < 4) {
       accum -= step;
       engine.tickDay();
+      const pr = engine.state.realms[engine.state.playerId];
+      if (pr) {
+        if (!pr.councilDays) pr.councilDays = { chancellor: 0, marshal: 0, steward: 0, spymaster: 0 };
+        for (const k of ['chancellor', 'marshal', 'steward', 'spymaster']) pr.councilDays[k] = (pr.councilDays[k] || 0) + 1;
+        if (Array.isArray(pr.realmModifiers) && pr.realmModifiers.length) {
+          pr.realmModifiers = pr.realmModifiers.filter(m => { m.remainingDays -= 1; return m.remainingDays > 0; });
+        }
+      }
+      eventEngine.onDayTick();
       ticked = true;
       guard++;
-      if (engine.state.paused || engine.state.pendingEvent) break;
+      if (engine.state.paused || engine.state.pendingEvent || eventEngine.activeEvent) break;
     }
-    if (ticked) renderAll();
+    if (ticked) renderTick(now);
   }
   requestAnimationFrame(gameLoop);
 }
 
+function initIntroOverlay() {
+  const overlay = document.getElementById('intro-overlay');
+  const video = document.getElementById('intro-video');
+  const gate = document.getElementById('intro-gate');
+  const btnEnter = document.getElementById('btn-enter-1444');
+  const btnSkipGate = document.getElementById('btn-skip-gate');
+  const btnSkipCorner = document.getElementById('btn-skip-intro');
+  const btnReplay = document.getElementById('btn-replay-intro');
+  if (!overlay || !video) return;
+
+  const params = new URLSearchParams(window.location.search || '');
+  const skipParam = params.get('skipIntro') === '1';
+
+  let closing = false;
+  const finishIntro = (immediate = false) => {
+    if (closing && !immediate) return;
+    closing = true;
+    try { video.pause(); video.currentTime = 0; } catch (_) {}
+    if (btnSkipCorner) btnSkipCorner.classList.remove('show');
+    if (immediate) {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('fading');
+      audioDirector.setIntroSuspended(false);
+      closing = false;
+      return;
+    }
+    overlay.classList.add('fading');
+    setTimeout(() => {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('fading');
+      audioDirector.setIntroSuspended(false);
+      closing = false;
+    }, 600);
+  };
+
+  const startPlayback = () => {
+    closing = false;
+    audioDirector.setIntroSuspended(true);
+    audioDirector.unlock(false);
+    overlay.classList.remove('hidden', 'fading');
+    if (gate) gate.classList.add('hidden');
+    if (btnSkipCorner) btnSkipCorner.classList.add('show');
+    try {
+      video.currentTime = 0;
+      const p = video.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => finishIntro(true));
+      }
+    } catch (_) {
+      finishIntro(true);
+    }
+  };
+
+  if (skipParam) {
+    finishIntro(true);
+  } else {
+    audioDirector.setIntroSuspended(true);
+  }
+
+  if (btnEnter) btnEnter.onclick = () => startPlayback();
+  if (btnSkipGate) btnSkipGate.onclick = () => { audioDirector.unlock(false); finishIntro(false); };
+  if (btnSkipCorner) btnSkipCorner.onclick = () => finishIntro(false);
+  if (btnReplay) btnReplay.onclick = () => startPlayback();
+
+  video.addEventListener('ended', () => finishIntro(false));
+  video.addEventListener('error', () => {
+    if (!overlay.classList.contains('hidden')) finishIntro(true);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (overlay.classList.contains('hidden')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      finishIntro(false);
+    } else if (e.key === ' ' && gate && gate.classList.contains('hidden')) {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        if (video.paused) video.play().catch(() => {});
+        else video.pause();
+      } catch (_) {}
+    }
+  }, true);
+}
+
 function initUI() {
+  initIntroOverlay();
   bindCkActions();
+  // Global button click SFX so every interactive button has medieval tactile feedback
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button, .res-pill.clickable, .alert-chip, .scenario-card');
+    if (!btn || btn.disabled) return;
+    if (btn.id === 'btn-sfx') return;
+    if (btn.classList.contains('close-x') || btn.id === 'btn-cancel-army' || btn.dataset.cancelS) {
+      playSfx('cancel');
+    } else if (btn.classList.contains('dock-tab') || btn.classList.contains('mode-btn') || btn.id === 'res-gold-pill' || btn.closest('.title-tabs')) {
+      playSfx('tab');
+    } else {
+      playSfx('click');
+    }
+  }, false);
+
   // Title buttons
   document.getElementById('tab-featured').onclick = () => { playSfx('click'); ui.titleTab = 'featured'; renderTitleScreen(); };
   document.getElementById('tab-freepick').onclick = () => { playSfx('click'); ui.titleTab = 'freepick'; renderTitleScreen(); };
@@ -1644,11 +2337,51 @@ function initUI() {
       renderTopBar();
     };
   });
+  document.getElementById('btn-bgm').onclick = () => {
+    audioDirector.unlock();
+    audioDirector.toggleMute();
+    playSfx('click');
+  };
+  document.getElementById('bgm-volume').oninput = (e) => {
+    audioDirector.unlock();
+    audioDirector.setVolume(Number(e.target.value) / 100);
+  };
+  audioDirector.setContext(ui.pickedRealm, 'peace');
+  syncBgmUI();
+  const unlockBgmOnce = () => {
+    audioDirector.unlock();
+    document.removeEventListener('pointerdown', unlockBgmOnce);
+    document.removeEventListener('keydown', unlockBgmOnce);
+  };
+  document.addEventListener('pointerdown', unlockBgmOnce, { passive: true });
+  document.addEventListener('keydown', unlockBgmOnce, { passive: true });
+
   document.getElementById('btn-sfx').onclick = (e) => {
     ui.sfxEnabled = !ui.sfxEnabled;
     e.currentTarget.textContent = ui.sfxEnabled ? '🔊' : '🔇';
   };
   document.getElementById('btn-save-open').onclick = () => openSaveModal(true);
+
+  // Prevent tick re-renders from destroying panel buttons mid-click
+  ['left-dock', 'right-inspector'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('pointerdown', () => { ui.pointerDownInPanel = true; }, true);
+  });
+  const releasePanelLock = () => {
+    if (!ui.pointerDownInPanel) return;
+    ui.pointerDownInPanel = false;
+    if (ui.deferredPanelRender) {
+      ui.deferredPanelRender = false;
+      setTimeout(() => {
+        if (!ui.pointerDownInPanel && ui.screen === 'game' && engine.state) {
+          ui.lastAutoPanelRender = performance.now();
+          renderPanelsPreserveScroll();
+        }
+      }, 60);
+    }
+  };
+  window.addEventListener('pointerup', releasePanelLock, true);
+  window.addEventListener('pointercancel', releasePanelLock, true);
 
   // Left dock tabs & collapse
   document.getElementById('dock-toggle-btn').onclick = () => {
@@ -1683,9 +2416,45 @@ function initUI() {
   // Army banner cancel
   document.getElementById('btn-cancel-army').onclick = () => {
     ui.selectedArmyId = null;
+    clearMarchPreview();
     updateArmyBanner();
     renderMapDynamic();
   };
+  const worldSvg = document.getElementById('world-svg');
+  if (worldSvg) {
+    worldSvg.addEventListener('mouseleave', () => hideTooltip());
+    worldSvg.addEventListener('click', () => {
+      if (ui.battleReceipt) {
+        ui.battleReceipt = null;
+        renderBattlePanel();
+      }
+    });
+  }
+  document.getElementById('btn-split-army').onclick = () => {
+    if (!ui.selectedArmyId) return;
+    const res = engine.splitArmy(ui.selectedArmyId);
+    if (!res.ok) toast(res.msg, true);
+    else { playSfx('horn'); toast('部隊已一分為二！'); renderAll(); }
+  };
+  document.getElementById('btn-merge-army').onclick = () => {
+    const army = engine.state?.armies.find(a => a.id === ui.selectedArmyId);
+    if (!army) return;
+    const res = engine.mergeArmies(army.realmId, army.provinceId);
+    if (!res.ok) toast(res.msg, true);
+    else { playSfx('horn'); ui.selectedArmyId = res.army.id; toast('同省軍隊已合併為單一主力！'); renderAll(); }
+  };
+  document.getElementById('btn-close-battle').onclick = () => {
+    ui.selectedBattleId = null;
+    ui.battleReceipt = null;
+    ui.lastBattleSnap = null;
+    renderBattlePanel();
+  };
+  document.addEventListener('click', (e) => {
+    if (ui.ecoPopoverPinned && !e.target.closest('#eco-popover') && !e.target.closest('#res-gold-pill')) {
+      ui.ecoPopoverPinned = false;
+      renderEconomyPopover();
+    }
+  });
 
   // Map mode switches
   document.querySelectorAll('.mode-btn').forEach(btn => {

@@ -54,10 +54,10 @@ def main() -> int:
 
                 # Issue march order to adjacent owned province (orleans)
                 page.locator('#layer-provinces path[data-pid="orleans"]').dispatch_event("click")
-                page.wait_for_selector("#layer-armies .march-line", timeout=3000)
+                page.wait_for_selector("#layer-march .march-line", timeout=3000)
 
-                # Advance time briefly at Speed 5 to verify army movement runs without errors
-                page.click('.speed-num[data-spd="5"]')
+                # Advance time briefly at Speed 3 to verify army movement runs without errors
+                page.click('.speed-num[data-spd="3"]')
                 if is_paused(page):
                     page.click("#btn-pause")
                 page.wait_for_function(

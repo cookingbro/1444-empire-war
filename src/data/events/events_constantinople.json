@@ -1,0 +1,147 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "europe_constantinople_bells",
+  "events": [
+    {
+      "id": "evt_byz_act1_walls",
+      "chainId": "chain_constantinople_bells",
+      "act": 1,
+      "entryPoint": true,
+      "category": "historic",
+      "weight": 12,
+      "cooldownDays": 1825,
+      "oncePerRuler": true,
+      "actors": {
+        "steward": { "source": "councilor_steward", "onInvalid": "fallback_anonymous" }
+      },
+      "trigger": {
+        "minYear": 1445,
+        "notFlags": ["flag_byz_bells_active", "flag_byz_bells_resolved"]
+      },
+      "presentation": {
+        "title": "黃金之城的最後鐘聲",
+        "theme": "court",
+        "portraitActor": "steward",
+        "body": "來自博斯普魯斯海峽的商船帶回震撼全歐的消息：君士坦丁堡的狄奧多西城牆正承受空前壓力，東地中海的商路與信仰平衡岌岌可危。{{actor.steward.name}}請示{{realm.name}}該如何回應這場時代巨變。"
+      },
+      "options": [
+        {
+          "id": "opt_byz_fund_fleet",
+          "label": "資助地中海艦隊與學者（-50 金）",
+          "badge": "gold",
+          "flavorText": "「守護東方的商路與古籍，將為我們帶來百年榮耀。」",
+          "tooltip": "花費 50 金幣、獲得 +40 威望，並吸引希臘學者西遷。",
+          "requirement": { "minGold": 50 },
+          "showWhenLocked": true,
+          "lockedHint": "需至少持有 50 金幣以資助遠航與學者",
+          "effects": [
+            { "type": "addGold", "amount": -50 },
+            { "type": "addPrestige", "amount": 40 },
+            { "type": "setFlag", "flag": "flag_byz_bells_active" },
+            { "type": "setFlag", "flag": "flag_byz_patron" },
+            { "type": "logChronicle", "category": "historic", "text": "⛵ {{realm.name}}出資庇護東地中海商船與拜占庭學者。" }
+          ],
+          "nextEventId": "evt_byz_act2_fire",
+          "delayDays": [40, 70]
+        },
+        {
+          "id": "opt_byz_seize_trade",
+          "label": "趁亂壟斷轉口貿易（+60 金）",
+          "badge": "risk",
+          "flavorText": "「舊帝國的黃昏，正是新商賈的黎明。」",
+          "tooltip": "立即獲得 +60 金幣，45–75 天後迎來第二幕。",
+          "effects": [
+            { "type": "addGold", "amount": 60 },
+            { "type": "setFlag", "flag": "flag_byz_bells_active" },
+            { "type": "logChronicle", "category": "economy", "text": "💰 {{realm.name}}趁東地中海局勢動盪大舉收購香料與絲綢轉口權。" }
+          ],
+          "nextEventId": "evt_byz_act2_fire",
+          "delayDays": [45, 75]
+        }
+      ]
+    },
+    {
+      "id": "evt_byz_act2_fire",
+      "chainId": "chain_constantinople_bells",
+      "act": 2,
+      "entryPoint": false,
+      "category": "historic",
+      "actors": {
+        "steward": { "source": "inherit_from_chain", "onInvalid": "fallback_anonymous" }
+      },
+      "trigger": { "hasFlags": ["flag_byz_bells_active"] },
+      "presentation": {
+        "title": "希臘學者與文藝復興微光",
+        "theme": "court",
+        "portraitActor": "steward",
+        "body": "一批攜帶古典手抄本與攻城火砲圖紙的流亡學者抵達了{{realm.name}}。{{actor.steward.name}}建言：若能妥善安置這些人才，必能為國庫與學界帶來長遠紅利。"
+      },
+      "options": [
+        {
+          "id": "opt_byz_renaissance",
+          "label": "設立王室人文學院",
+          "badge": "flag_special",
+          "flavorText": "「讓古典智慧在我們的宮廷重燃！」",
+          "tooltip": "憑第一幕資助之誼，獲得「希臘學者興學」（稅收 +10%，540 天）與 +30 威望。",
+          "requirement": { "hasFlags": ["flag_byz_patron"] },
+          "showWhenLocked": true,
+          "lockedHint": "需於第一幕選擇資助地中海艦隊與學者方可啟用",
+          "effects": [
+            { "type": "addPrestige", "amount": 30 },
+            { "type": "addRealmModifier", "id": "mod_greek_scholars", "label": "希臘學者興學", "stat": "tax_mult", "amount": 0.10, "durationDays": 540 },
+            { "type": "logChronicle", "category": "historic", "text": "📚 {{realm.name}}設立王室人文學院，掀起文藝復興新風潮！" }
+          ],
+          "nextEventId": "evt_byz_act3_destiny",
+          "delayDays": [50, 80]
+        },
+        {
+          "id": "opt_byz_buy_blueprints",
+          "label": "收購火砲與造船圖紙（-35 金）",
+          "badge": "default",
+          "flavorText": "「比起哲學，我們更需要能轟開城牆的巨砲。」",
+          "tooltip": "花費 35 金幣、獲得 +35 威望。",
+          "effects": [
+            { "type": "addGold", "amount": -35 },
+            { "type": "addPrestige", "amount": 35 },
+            { "type": "logChronicle", "category": "military", "text": "✹ {{realm.name}}購得東方巨砲鑄造圖紙，軍威大盛。" }
+          ],
+          "nextEventId": "evt_byz_act3_destiny",
+          "delayDays": [50, 80]
+        }
+      ]
+    },
+    {
+      "id": "evt_byz_act3_destiny",
+      "chainId": "chain_constantinople_bells",
+      "act": 3,
+      "entryPoint": false,
+      "category": "historic",
+      "actors": {
+        "steward": { "source": "inherit_from_chain", "onInvalid": "fallback_anonymous" }
+      },
+      "trigger": { "hasFlags": ["flag_byz_bells_active"] },
+      "presentation": {
+        "title": "新時代的鐘聲",
+        "theme": "court",
+        "portraitActor": "steward",
+        "body": "東地中海的餘波已改寫整個歐洲的貿易與外交格局。{{realm.name}}憑藉果斷的應對站穩了腳跟，史官在編年史中記下了這段轉折。"
+      },
+      "options": [
+        {
+          "id": "opt_byz_close_era",
+          "label": "銘記歷史，邁向新紀元",
+          "badge": "default",
+          "flavorText": "「舊世界落幕，屬於我們的時代正要展開。」",
+          "tooltip": "獲得 +25 威望並結束本事件鏈。",
+          "effects": [
+            { "type": "addPrestige", "amount": 25 },
+            { "type": "clearFlag", "flag": "flag_byz_bells_active" },
+            { "type": "setFlag", "flag": "flag_byz_bells_resolved" },
+            { "type": "logChronicle", "category": "historic", "text": "🔔 東地中海風雲漸歇，{{realm.name}}以嶄新姿態屹立歐陸。" }
+          ],
+          "nextEventId": null
+        }
+      ]
+    }
+  ]
+}

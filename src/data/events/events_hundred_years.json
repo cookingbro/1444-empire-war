@@ -1,0 +1,149 @@
+{
+  "schemaVersion": "1.0",
+  "packId": "europe_hundred_years_war",
+  "events": [
+    {
+      "id": "evt_hyw_act1_truce",
+      "chainId": "chain_hyw_truce",
+      "act": 1,
+      "entryPoint": true,
+      "category": "diplomacy",
+      "weight": 14,
+      "cooldownDays": 1460,
+      "oncePerRuler": true,
+      "actors": {
+        "steward": { "source": "councilor_steward", "onInvalid": "fallback_anonymous" }
+      },
+      "trigger": {
+        "minYear": 1444,
+        "governments": ["feudal"],
+        "notFlags": ["flag_hyw_active", "flag_hyw_resolved"]
+      },
+      "presentation": {
+        "title": "圖爾休戰的裂痕",
+        "theme": "court",
+        "portraitActor": "steward",
+        "body": "英吉利海峽兩岸的和平脆弱如薄冰。{{actor.steward.name}}呈上邊境急報：{{realm.name}}的騎士貴族正對停戰條款躁動不安，主戰派要求整軍備戰，而商會則懇求維持海峽通商。"
+      },
+      "options": [
+        {
+          "id": "opt_hyw_rearm",
+          "label": "秘密擴軍備戰（-40 金）",
+          "badge": "gold",
+          "flavorText": "「和平只是下一場決戰的序曲。」",
+          "tooltip": "花費 40 金幣、獲得 +25 威望，30–50 天後進入第二幕。",
+          "requirement": { "minGold": 40 },
+          "showWhenLocked": true,
+          "lockedHint": "需至少持有 40 金幣以採購軍械",
+          "effects": [
+            { "type": "addGold", "amount": -40 },
+            { "type": "addPrestige", "amount": 25 },
+            { "type": "setFlag", "flag": "flag_hyw_active" },
+            { "type": "setFlag", "flag": "flag_hyw_hawk" },
+            { "type": "logChronicle", "category": "military", "text": "⚔ {{realm.name}}暗中撥款整軍備戰，海峽風雲再起。" }
+          ],
+          "nextEventId": "evt_hyw_act2_normandy",
+          "delayDays": [30, 50]
+        },
+        {
+          "id": "opt_hyw_trade",
+          "label": "維護海峽商路（+35 金）",
+          "badge": "default",
+          "flavorText": "「讓商船與關稅填滿國庫，勝過無休止的流血。」",
+          "tooltip": "獲得 +35 金幣，但主戰貴族不滿（好感 -10），40–65 天後進入第二幕。",
+          "effects": [
+            { "type": "addGold", "amount": 35 },
+            { "type": "addOpinion", "actor": "steward", "amount": -10 },
+            { "type": "setFlag", "flag": "flag_hyw_active" },
+            { "type": "logChronicle", "category": "economy", "text": "⛵ {{realm.name}}延續休戰通商，海峽關稅收入大增。" }
+          ],
+          "nextEventId": "evt_hyw_act2_normandy",
+          "delayDays": [40, 65]
+        }
+      ]
+    },
+    {
+      "id": "evt_hyw_act2_normandy",
+      "chainId": "chain_hyw_truce",
+      "act": 2,
+      "entryPoint": false,
+      "category": "court",
+      "actors": {
+        "steward": { "source": "inherit_from_chain", "onInvalid": "fallback_anonymous" }
+      },
+      "trigger": { "hasFlags": ["flag_hyw_active"] },
+      "presentation": {
+        "title": "海峽密使與玫瑰暗湧",
+        "theme": "intrigue",
+        "portraitActor": "steward",
+        "body": "隨著邊境摩擦升溫，{{realm.name}}宮廷內的宗室與大領主開始各自結黨。{{actor.steward.name}}低聲提醒：若不趁早確立王室權威，外患未平便恐先起內憂。"
+      },
+      "options": [
+        {
+          "id": "opt_hyw_crown_edict",
+          "label": "頒布王室軍事敕令",
+          "badge": "flag_special",
+          "flavorText": "「凡敢私自擁兵者，皆視同叛逆！」",
+          "tooltip": "憑第一幕整軍威勢，獲得 +35 威望與「王室戰時稅」（稅收 +8%，365 天）。",
+          "requirement": { "hasFlags": ["flag_hyw_hawk"] },
+          "showWhenLocked": true,
+          "lockedHint": "需於第一幕選擇秘密擴軍備戰方可頒布",
+          "effects": [
+            { "type": "addPrestige", "amount": 35 },
+            { "type": "addRealmModifier", "id": "mod_hyw_war_tax", "label": "王室戰時稅", "stat": "tax_mult", "amount": 0.08, "durationDays": 365 },
+            { "type": "logChronicle", "category": "realm", "text": "👑 {{realm.name}}頒布王室軍事敕令，收束封臣兵權並徵收戰時稅。" }
+          ],
+          "nextEventId": "evt_hyw_act3_reckoning",
+          "delayDays": [45, 75]
+        },
+        {
+          "id": "opt_hyw_appease_lords",
+          "label": "賜封領主以穩固後方（-30 金）",
+          "badge": "default",
+          "flavorText": "「以恩賞換取忠誠，方能無後顧之憂。」",
+          "tooltip": "花費 30 金幣，封臣好感 +20。",
+          "effects": [
+            { "type": "addGold", "amount": -30 },
+            { "type": "addOpinion", "actor": "steward", "amount": 20 },
+            { "type": "logChronicle", "category": "realm", "text": "📜 {{realm.name}}賞賜封臣以平息宮廷派系紛爭。" }
+          ],
+          "nextEventId": "evt_hyw_act3_reckoning",
+          "delayDays": [45, 75]
+        }
+      ]
+    },
+    {
+      "id": "evt_hyw_act3_reckoning",
+      "chainId": "chain_hyw_truce",
+      "act": 3,
+      "entryPoint": false,
+      "category": "court",
+      "actors": {
+        "steward": { "source": "inherit_from_chain", "onInvalid": "fallback_anonymous" }
+      },
+      "trigger": { "hasFlags": ["flag_hyw_active"] },
+      "presentation": {
+        "title": "百年終章的抉擇",
+        "theme": "court",
+        "portraitActor": "steward",
+        "body": "歷經數月暗潮，{{realm.name}}終於站在命運的十字路口。{{actor.steward.name}}與朝臣齊聚御前，等待你為這場跨越百年的西歐爭霸定下最終基調。"
+      },
+      "options": [
+        {
+          "id": "opt_hyw_final_glory",
+          "label": "宣示王權正統，重振國威",
+          "badge": "default",
+          "flavorText": "「此戰之後，歐洲將銘記我們的旗幟！」",
+          "tooltip": "獲得 +50 威望，結束百年休戰事件鏈。",
+          "effects": [
+            { "type": "addPrestige", "amount": 50 },
+            { "type": "clearFlag", "flag": "flag_hyw_active" },
+            { "type": "setFlag", "flag": "flag_hyw_resolved" },
+            { "type": "logChronicle", "category": "historic", "text": "🏆 {{realm.name}}完成百年休戰後的國政重整，王權威望大振！" }
+          ],
+          "nextEventId": null
+        }
+      ]
+    }
+  ]
+}
