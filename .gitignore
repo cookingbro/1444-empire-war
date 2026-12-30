@@ -3,6 +3,6 @@ __pycache__/
 *.pyc
 .DS_Store
 
-# Legacy unused audio folder (active BGM is in assets/audio/)
-audio/
+# Legacy unused root audio folder (active BGM is in assets/audio/)
+/audio/
 assets/video/*backup*.mp4
