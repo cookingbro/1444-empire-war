@@ -2228,10 +2228,11 @@ function initIntroOverlay() {
     closing = true;
     try { video.pause(); video.currentTime = 0; } catch (_) {}
     if (btnSkipCorner) btnSkipCorner.classList.remove('show');
+    // Resume BGM synchronously inside the user gesture so browser autoplay never blocks it
+    audioDirector.setIntroSuspended(false);
     if (immediate) {
       overlay.classList.add('hidden');
       overlay.classList.remove('fading');
-      audioDirector.setIntroSuspended(false);
       closing = false;
       return;
     }
@@ -2239,7 +2240,6 @@ function initIntroOverlay() {
     setTimeout(() => {
       overlay.classList.add('hidden');
       overlay.classList.remove('fading');
-      audioDirector.setIntroSuspended(false);
       closing = false;
     }, 600);
   };
@@ -2348,13 +2348,14 @@ function initUI() {
   };
   audioDirector.setContext(ui.pickedRealm, 'peace');
   syncBgmUI();
-  const unlockBgmOnce = () => {
-    audioDirector.unlock();
-    document.removeEventListener('pointerdown', unlockBgmOnce);
-    document.removeEventListener('keydown', unlockBgmOnce);
+  const ensureBgmPlaying = () => {
+    const st = audioDirector.getState();
+    if (!st.unlocked || (st.state === 'idle' && !st.muted && !st.inSilenceGap && !audioDirector.introSuspended)) {
+      audioDirector.unlock(true);
+    }
   };
-  document.addEventListener('pointerdown', unlockBgmOnce, { passive: true });
-  document.addEventListener('keydown', unlockBgmOnce, { passive: true });
+  document.addEventListener('pointerdown', ensureBgmPlaying, { passive: true });
+  document.addEventListener('keydown', ensureBgmPlaying, { passive: true });
 
   document.getElementById('btn-sfx').onclick = (e) => {
     ui.sfxEnabled = !ui.sfxEnabled;
